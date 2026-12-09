@@ -73,6 +73,9 @@ uc.Strength = { LINKS_Name = "Strength", LINKID_DataType = "Number", INPID_Input
   ICS_ControlPage = "Even Reel" }
 uc.FixTime = { LINKS_Name = "Fix Time (analyzer)", LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
   INP_MinScale = 0, INP_MaxScale = 1000, INP_Default = 0, ICS_ControlPage = "Even Reel" }
+uc.MotionBlur = { LINKS_Name = "Motion Blur (shutter angle)", LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
+  INP_MinScale = 0, INP_MaxScale = 360, INP_MinAllowed = 0, INP_MaxAllowed = 360, INP_Default = 0,
+  ICS_ControlPage = "Even Reel" }
 uc.BaseTime = { LINKS_Name = "Base Time (bad frames replaced only)", LINKID_DataType = "Number", INPID_InputControl = "SliderControl",
   INP_MinScale = 0, INP_MaxScale = 1000, INP_Default = 0, ICS_ControlPage = "Even Reel" }
 t.UserControls = uc
@@ -90,13 +93,13 @@ def clear_fix(comp):
     for t in list(comp.GetToolList().values()):
         if t.GetAttrs()["TOOLS_Name"].startswith(("HappyWanFix", "HW_", "ER_")):
             t.Delete()
-    for name in ("ER_Pick", "ER_Flow", "ER_Retime"):
+    for name in ("ER_Pick", "ER_Flow", "ER_Retime", "ER_BlurFlow", "ER_Blur"):
         t = comp.FindTool(name)
         if t:
             t.Delete()
 
 
-def apply_to_item(it, data, mode):
+def apply_to_item(it, data, mode, strength=100, blur=0):
     left = int(it.GetLeftOffset())
     dur = int(it.GetDuration())
     if it.GetFusionCompCount() == 0:
@@ -133,7 +136,6 @@ def apply_to_item(it, data, mode):
         rt.SetAttrs({"TOOLS_Name": "ER_Retime"})
         flow.Input = pick.Output
         rt.Input = flow.Output
-        mo.Input = rt.Output
         rt = add_strength_controls(comp, rt)
         rt.FixTime = comp.BezierSpline()
         rt.BaseTime = comp.BezierSpline()
@@ -141,18 +143,31 @@ def apply_to_item(it, data, mode):
             f = min(max(left + t, 0), n - 1)
             rt.FixTime[t] = max(0.0, fix[f])
             rt.BaseTime[t] = max(0.0, base[f])
-        rt.Strength = 100
+        rt.Strength = strength
+        rt.MotionBlur = blur
         rt.SourceTime.SetExpression("self.BaseTime + (self.FixTime - self.BaseTime) * self.Strength / 100")
+        if blur > 0:
+            # blur follows the motion of the FIXED frames (re-measured), so it stays even
+            bflow = comp.AddTool("Dimension.OpticalFlow", -32768, -32768)
+            bflow.SetAttrs({"TOOLS_Name": "ER_BlurFlow"})
+            bflow.SetInput("Method", "Advanced")
+            bflow.Input = rt.Output
+            vb = comp.AddTool("VectorMotionBlur", -32768, -32768)
+            vb.SetAttrs({"TOOLS_Name": "ER_Blur"})
+            vb.Input = rt.Output
+            vb.Vectors = bflow.Output
+            vb.XScale.SetExpression("ER_Retime.MotionBlur / 360")
     finally:
         comp.EndUndo(True)
         # (re)wire the output last so the edit page and renderer pick it up
         mi = first_tool(comp, "MediaIn")
         mo = first_tool(comp, "MediaOut")
         rt = comp.FindTool("ER_Retime")
+        last = comp.FindTool("ER_Blur") or rt
         if mo and mi:
             mo.Input = mi.Output
-            if rt:
-                mo.Input = rt.Output
+            if last:
+                mo.Input = last.Output
     return "Applied: %s. %d frames rebuilt from clean neighbours." % (data["summary"], data.get("replaced_frames", 0))
 
 
@@ -164,14 +179,18 @@ def ask_settings(detected):
         ui = fu_.UIManager
         disp = bmd.UIDispatcher(ui)  # noqa: F821
     except Exception:
-        return ("auto", 0)
+        return ("auto", 0, 100, 0)
     win = disp.AddWindow(
-        {"ID": "HWFix", "WindowTitle": "Even Reel", "Geometry": [300, 300, 440, 210]},
+        {"ID": "HWFix", "WindowTitle": "Even Reel", "Geometry": [300, 300, 460, 270]},
         ui.VGroup([
             ui.Label({"Text": "Detected: " + detected, "WordWrap": True}),
             ui.HGroup([ui.Label({"Text": "Fix", "Weight": 0.3}), ui.ComboBox({"ID": "Mode"})]),
             ui.HGroup([ui.Label({"Text": "Cycle length (0 = auto)", "Weight": 0.6}),
                        ui.SpinBox({"ID": "Period", "Minimum": 0, "Maximum": 60, "Value": 0})]),
+            ui.HGroup([ui.Label({"Text": "Strength % (lower = fewer rebuilt frames)", "Weight": 0.6}),
+                       ui.SpinBox({"ID": "Strength", "Minimum": 0, "Maximum": 100, "Value": 100})]),
+            ui.HGroup([ui.Label({"Text": "Motion blur, shutter angle (0 = off, 180 = film)", "Weight": 0.6}),
+                       ui.SpinBox({"ID": "Blur", "Minimum": 0, "Maximum": 360, "Value": 0})]),
             ui.HGroup([ui.Button({"ID": "Cancel", "Text": "Cancel"}),
                        ui.Button({"ID": "Apply", "Text": "Apply", "Default": True})]),
         ]))
@@ -183,6 +202,8 @@ def ask_settings(detected):
     def on_apply(ev):
         choice["mode"] = MODES[items["Mode"].CurrentIndex][1]
         choice["period"] = int(items["Period"].Value)
+        choice["strength"] = int(items["Strength"].Value)
+        choice["blur"] = int(items["Blur"].Value)
         disp.ExitLoop()
 
     def on_close(ev):
@@ -194,7 +215,7 @@ def ask_settings(detected):
     win.Show()
     disp.RunLoop()
     win.Hide()
-    return (choice["mode"], choice["period"]) if choice else None
+    return (choice["mode"], choice["period"], choice["strength"], choice["blur"]) if choice else None
 
 
 def main():
@@ -210,11 +231,11 @@ def main():
     if choice is None:
         log("Cancelled.")
         return None
-    mode, period = choice
+    mode, period, strength, blur = choice
     data = first if (mode, period) == ("auto", 0) else run_analyzer(path, mode if mode != "off" else "auto", period)
     if not data:
         return None
-    msg = apply_to_item(it, data, mode)
+    msg = apply_to_item(it, data, mode, strength, blur)
     log("%s - detected %s. %s" % (os.path.basename(path), first["summary"], msg))
     return {"clip": os.path.basename(path), "detected": first["summary"], "result": msg}
 

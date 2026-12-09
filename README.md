@@ -79,7 +79,8 @@ The first run on a clip takes 10–30 seconds; after that the analysis is cached
 | Fix: Bad frames only | Settings window | Only replaces duplicate, stuck, blended and jump frames |
 | Fix: Remove fix | Settings window | Takes the fix off the clip |
 | Cycle length | Settings window | Forces a stutter cycle length in frames; 0 = auto |
-| Strength (0–100%) | ER_Retime node, "Even Reel" tab in the Fusion page | Blends live between bad frames replaced only (0%) and full timing smoothing (100%) |
+| Strength (0–100%) | Settings window, and live on the ER_Retime node ("Even Reel" tab in the Fusion page) | Blends between bad frames replaced only (0%) and full timing smoothing (100%). Lower it when fine detail like hair shimmers |
+| Motion blur (0–360° shutter) | Settings window, and live on ER_Retime | Adds motion blur that follows the fixed motion; hides in-between artifacts in fast areas. 180° looks like film; 0 = off (no extra render cost) |
 
 To undo, run it again and choose **Remove fix**, or delete the clip's Fusion comp. Your source file is never changed. Every run is logged in `~/EvenReel/last_run.txt`.
 
@@ -91,7 +92,8 @@ To undo, run it again and choose **Remove fix**, or delete the clip's Fusion com
 - **Whole-frame timing.** It can't fix a hand that jumps while the background is smooth.
 - **Not for deliberate choppiness.** Stop-motion looks or hits timed to music will be smoothed too.
 - **Check fast motion.** Optical flow can warp hair, fast action and objects passing in front of each other. Lower Strength if you see it.
-- **Render speed.** Optical flow is heavy. Turning on **Half Res** in the ER_Flow node is about four times faster.
+- **Fine detail.** Fusion's optical flow can't track thin strands like hair, so they may shimmer. Lower Strength, add motion blur, or both.
+- **Render speed.** Optical flow is heavy, and motion blur adds a second pass. Turning on **Half Res** in the ER_Flow node is about four times faster.
 
 ## Troubleshooting
 
