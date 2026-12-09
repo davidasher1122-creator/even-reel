@@ -1,0 +1,11 @@
+venv/
+cache/
+qa/
+verify/
+legacy/
+last_run.txt
+*.mov
+*.mp4
+*.json
+__pycache__/
+.DS_Store
