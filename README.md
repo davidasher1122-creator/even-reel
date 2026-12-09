@@ -1,6 +1,8 @@
 # Even Reel
 
-Even Reel repairs uneven frame timing in AI-generated video, inside DaVinci Resolve. It measures each clip's motion, works out what kind of timing problem the clip has, and builds a Fusion retime that evens the motion out. Clean clips are left untouched.
+Even Reel repairs uneven frame timing in AI-generated video, inside DaVinci Resolve.
+
+> For the highest quality, see **[Even Reel 2](https://github.com/davidasher1122-creator/even-reel-2)**: same analysis, neural (RIFE) in-between frames, rendered to a new file. Even Reel stays the quick, adjustable, live-on-the-timeline option. It measures each clip's motion, works out what kind of timing problem the clip has, and builds a Fusion retime that evens the motion out. Clean clips are left untouched.
 
 ## The problem it solves
 
