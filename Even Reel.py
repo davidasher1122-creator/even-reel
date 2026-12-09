@@ -128,7 +128,7 @@ def apply_to_item(it, data, mode):
         # stage 2: optical flow between clean frames, retimed to even motion
         flow = comp.AddTool("Dimension.OpticalFlow", -32768, -32768)
         flow.SetAttrs({"TOOLS_Name": "ER_Flow"})
-        flow.SetInput("Method", "Advanced")
+        flow.SetInput("Method", "Method2")  # slower, but far less edge warping than "Advanced"
         rt = comp.AddTool("Dimension.FlowStretcher", -32768, -32768)
         rt.SetAttrs({"TOOLS_Name": "ER_Retime"})
         flow.Input = pick.Output
