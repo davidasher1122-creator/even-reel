@@ -278,10 +278,20 @@ def plan_segment(d, info, mode="auto", period=0):
         bad = {k for k, l in enumerate(labels) if l in ("dup", "hold_skip", "blend")}
     keep = np.array([k for k in range(n) if k not in bad])
 
+    blends = [k for k, l in enumerate(labels) if l == "blend"]
     if use_ripple:
         eps = 1e-3 * max(d.mean(), 1e-6)
         c = np.concatenate([[0.0], np.cumsum(d + eps)])
         P = period or (info["ripple"]["period"] if info["ripple"] else 4)
+    elif blends and fix_events:
+        # frame-rate conversion: blend weights and the cycle drift over the clip, so
+        # time frames by their measured motion (not by assumed 50/50 blends) and smooth
+        # over the full conversion cycle (blend cycle, or the longer jump cycle with it)
+        eps = 1e-3 * max(d.mean(), 1e-6)
+        c = np.concatenate([[0.0], np.cumsum(d + eps)])
+        jumps = [k for k, l in enumerate(labels) if l == "jump"]
+        cands = [p for p in (event_period(blends), event_period(jumps)) if p]
+        P = period or min(max(cands), 12) if cands else (period or 5)
     else:
         inc = np.ones(n)
         inc[0] = 0
