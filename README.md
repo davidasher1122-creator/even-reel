@@ -21,7 +21,7 @@ Every problem Even Reel handles is that same thing: the frames don't land evenly
 
 The "Seen in" column comes from one or two test clips per model. Models change, so treat it as a guide.
 
-In renders through Resolve, jitter on the Happy Wan test clip fell from 39.9% to 5.6%, and the MiniMax jumps dropped from 1.3–2.0× the normal step to about 1.0×. The MAGI-2 and Wan 2.6 results were checked in simulation only.
+In renders through Resolve, jitter fell from 39.9% to 5.6% on the Happy Wan test clip, from 9.6% to 2.8% on MAGI-2 and from 32% to 2.8% on Wan 2.6; the MiniMax jumps dropped from 1.3–2.0× the normal step to about 1.0×.
 
 ## Requirements
 
