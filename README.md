@@ -1,131 +1,123 @@
 # Even Reel
 
-Even Reel repairs uneven frame timing in AI-generated video, inside DaVinci Resolve.
+**Even Reel** fixes uneven frame cadence in AI-generated video — stutter cycles, duplicate frames, stuck frames, blended frame-rate conversions, and periodic chunk-boundary jumps — and renders color-matched ProRes 422 HQ masters straight into a DaVinci Resolve bin.
 
-> For the highest quality, see **[Even Reel 2](https://github.com/davidasher1122-creator/even-reel-2)**: same analysis, neural (RIFE) in-between frames, rendered to a new file. Even Reel stays the quick, adjustable, live-on-the-timeline option. It measures each clip's motion, works out what kind of timing problem the clip has, and builds a Fusion retime that evens the motion out. Clean clips are left untouched.
+It also bundles **Video ABX**, a local zero-tell blind A/B & ABX video comparator (both inside Resolve and as a standalone macOS droplet app) so you can verify cadence fixes or compare AI models with your own eyes.
 
-## The problem it solves
+---
 
-AI video often has uneven frame cadence: the gaps in time between frames aren't equal. Some frames arrive early, some repeat, and some are blends of two moments, so motion that should be smooth judders.
+## The Problem It Solves
 
-Every problem Even Reel handles is that same thing: the frames don't land evenly in time. Even Reel measures where each frame really sits in time and re-spaces them evenly. Bad frames are thrown out and rebuilt by optical flow from the clean frames on either side; clean frames are never mixed with bad ones.
+AI video models frequently ship with uneven temporal spacing:
+- **4-frame VAE stutter + frozen slow sections** (e.g. Happy Wan)
+- **24→25 fps pulldown duplicates** (e.g. MAGI-2 — 1 repeated frame every 25 frames)
+- **30 fps blended frame-rate conversions with drifting phase** (e.g. Wan 2.6)
+- **Periodic 1 Hz chunk-boundary jumps** (e.g. MiniMax H3 Max every 24 frames)
+- **Isolated stuck / duplicate frames** (e.g. occasional Seedance 2.5 glitches)
 
-## What it detects and fixes
+Even Reel analyzes each clip's actual frame-to-frame motion curve, diagnoses the exact defect class, skips already-clean clips automatically, unwraps clean `25→24 fps` pulldown **losslessly with zero interpolation**, and rebuilds only the frames that need retiming using **RIFE** neural frame interpolation on the Apple Silicon GPU.
 
-| Problem | What you see | How it is fixed | Seen in (Dec 2026 tests) |
-| --- | --- | --- | --- |
-| Repeating stutter cycle | Motion lurches every Nth frame, steady in between | Timing smoothed over exactly one cycle | Happy Wan (4-frame cycle) |
-| Duplicate frames | A frame repeats and the moment is lost | Duplicate rebuilt; lost time spread evenly | MAGI-2 (every 25 frames at 25 fps) |
-| Stuck frame | A frame repeats, then the next one jumps ahead | Replaced with an in-between frame | Seedance 2.5 |
-| Blended frames | Double-exposure frames from a frame-rate conversion | Thrown out and rebuilt from clean frames | Wan 2.6 (30 fps, about 1 in 5) |
-| Periodic jumps | A small jump at a fixed interval | Timing evened around each jump | MiniMax H3 (every 24 frames) |
-| None | Smooth motion | Left untouched | Kling 4.0, Grok, Omni Flash 1.2 |
+---
 
-The "Seen in" column comes from one or two test clips per model. Models change, so treat it as a guide.
+## Measured Results (Dec 2026 Multi-Model Benchmark)
 
-In renders through Resolve, jitter fell from 39.9% to 5.6% on the Happy Wan test clip, from 9.6% to 2.8% on MAGI-2 and from 32% to 2.8% on Wan 2.6; the MiniMax jumps dropped from 1.3–2.0× the normal step to about 1.0×.
+| Model & Defect | Render Time (M5 Max) | Severe Spikes (`>1.35×`) | Held / Dupes | Local Jitter (5f) |
+| --- | ---: | :---: | :---: | :---: |
+| **Happy Wan** *(15s 720p · 4f VAE stutter + frozen tail)* | `88s` | `74` → **`1`** | `10` → **`0`** | `19.91%` → **`3.35%`** |
+| **Wan 2.6** *(5s 1080p · 30 fps blended `3+2` drift)* | `46s` | `9` → **`0`** | `0` → **`0`** | `21.83%` → **`3.92%`** |
+| **MiniMax H3 Max** *(6.5s 768p · 24f chunk spikes)* | `36s` | `7` → **`0`** | `0` → **`0`** | `6.10%` → **`4.33%`** |
+| **MAGI-2** *(6s 1080p · 25 fps pulldown dupes)* | **`4s`** | `1` → **`0`** | `6` → **`0`** *(0 RIFE)* | `8.23%` → **`1.69%`** |
+| **Kling 4.0 / Grok 1.5 / Omni Flash 1.2** *(clean 24 fps)* | `~1s` | — | — | Skipped *(no file written)* |
+
+---
 
 ## Requirements
 
 | Item | Detail |
 | --- | --- |
-| Computer | Mac (Apple Silicon tested). Windows is not supported yet |
-| Editor | DaVinci Resolve Studio (tested on 21.2; the Fusion optical flow tools it uses may not exist in the free version) |
-| Python | Python 3 built into macOS (`/usr/bin/python3`, from Xcode Command Line Tools) |
-| Disk space | About 200 MB for the Python packages |
-| Internet | Once, during installation |
+| Computer | Apple Silicon Mac (tested on M5 Max). Windows is not supported yet |
+| Editor | DaVinci Resolve Studio (tested on 20/21), with Local external scripting enabled (default) |
+| Python | Python 3 built into macOS (`/usr/bin/python3`) |
+| Disk space | About 700 MB for RIFE + Python venv, plus space for ProRes renders |
+| Internet | Once during installation (Python packages + RIFE download); 100% offline afterward |
+
+---
 
 ## Installation
 
-1. Download this repository (green **Code** button → **Download ZIP**, or `git clone`).
+1. Clone or download this repository (**Code → Download ZIP**).
 2. In Terminal, from the repository folder, run:
 
-   ```
+   ```bash
    bash install.sh
    ```
 
-   It creates `~/EvenReel` with a private Python environment, installs NumPy and OpenCV there, and copies `Even Reel.py` into Resolve's scripts folder.
-3. Restart Resolve. **Even Reel** appears under **Workspace → Scripts**.
+   This creates `~/EvenReel` with its own Python venv, downloads [rife-ncnn-vulkan](https://github.com/nihui/rife-ncnn-vulkan) (~440 MB), installs **Even Reel** and **Video ABX** into Resolve's `Scripts/Utility` menu, and compiles **`Video ABX.app`** into `/Applications` (or `~/Applications`).
+3. Restart DaVinci Resolve.
 
-If macOS asks to install the command line developer tools, accept, then run `install.sh` again.
+---
 
-<details><summary>Manual installation</summary>
+## Using Even Reel
 
+1. Select one or more clips in the **Media Pool** *(or park your playhead over a clip on the timeline)*.
+2. Choose **Workspace → Scripts → Utility → Even Reel**.
+3. Keep editing — a macOS banner confirms start, renders run in the background (overlapping clicks queue cleanly via a lock file), and each finished ProRes 422 HQ file (`<clip>_ER.mov`) is saved in an `Even Reel/` folder next to the source and auto-imported into the **Even Reel** bin.
+
+Clips with no timing problem are skipped automatically. Clean `25→24 fps` pulldown clips (like MAGI-2) are unwrapped losslessly to `24 fps` in ~4 seconds with zero RIFE interpolation.
+
+### Command Line
+
+```bash
+~/EvenReel/venv/bin/python ~/EvenReel/engine.py CLIP.mp4 [CLIP2.mp4 ...] [--out FOLDER] [--strength 100] [--keep-fps]
 ```
-mkdir -p ~/EvenReel
-cp analyze.py ~/EvenReel/
-cd ~/EvenReel
-/usr/bin/python3 -m venv venv
-./venv/bin/pip install numpy opencv-python-headless
-cp "<repo>/Even Reel.py" ~/Library/Application\ Support/Blackmagic\ Design/DaVinci\ Resolve/Fusion/Scripts/Utility/
-```
 
-The script expects its folder to be exactly `~/EvenReel`.
+- `--strength` (`0–100`): blends between replacing bad frames only (`0`) and full cadence smoothing (`100`).
+- `--keep-fps`: forces RIFE smoothing at the original frame rate instead of lossless `25→24 fps` unwrap.
 
-</details>
+---
 
-## Using it
+## Using Video ABX (Blind Comparison Tester)
 
-The first run on a clip takes 10–30 seconds; after that the analysis is cached.
+Verify whether a cadence fix (or a new AI model) actually looks smoother without placebo:
 
-1. Put the clip on a timeline whose frame rate matches the clip.
-2. Park the playhead over the clip.
-3. Choose **Workspace → Scripts → Even Reel**.
-4. A window shows what was detected. Leave **Fix** on **Auto** and **Cycle length** on **0**, then click **Apply**.
-5. Play the clip. The fix is a Fusion comp on the clip with three nodes: **ER_Pick** (keeps the clean frames), **ER_Flow** (optical flow) and **ER_Retime** (even timing).
+- **Inside DaVinci Resolve:** Select any **2 clips** in the Media Pool *(or select **1 original clip** to auto-pair with its `_ER.mov` copy)* → **Workspace → Scripts → Utility → Video ABX**.
+- **Standalone Mac App:** Double-click **`Video ABX.app`** (or drag & drop 2 video files onto its icon).
+- **Command Line:**
+  ```bash
+  ~/EvenReel/venv/bin/python ~/EvenReel/abx.py "original.mp4" "fixed.mov" --trials 8 --open
+  ```
 
-| Setting | Where | What it does |
-| --- | --- | --- |
-| Fix: Auto | Settings window | Picks the fix that matches what was detected |
-| Fix: Ripple only | Settings window | Only smooths a repeating stutter cycle |
-| Fix: Bad frames only | Settings window | Only replaces duplicate, stuck, blended and jump frames |
-| Fix: Remove fix | Settings window | Takes the fix off the clip |
-| Cycle length | Settings window | Forces a stutter cycle length in frames; 0 = auto |
-| Strength (0–100%) | Settings window, and live on the ER_Retime node ("Even Reel" tab in the Fusion page) | Blends between bad frames replaced only (0%) and full timing smoothing (100%). Lower it when fine detail like hair shimmers |
-| Motion blur (0–360° shutter) | Settings window, and live on ER_Retime | Adds motion blur that follows the fixed motion; hides in-between artifacts in fast areas. 180° looks like film; 0 = off (no extra render cost) |
+### Features
+- **Zero tells:** Encodes both clips to identical visually-lossless H.264 (`CRF 14`) with unified `BT.709` color/gamma tags under randomized URLs, preloaded in lockstep for instant zero-flash CSS switching.
+- **Two modes:** **Blind A/B** (*pick which randomized clip looks smoother*) and **Classic ABX** (*match mystery X to Ref A or Ref B*).
+- **DAW controls:** `Space` Play/Pause · `1`/`2`/`3` Switch clips · `R` Restart · `I`/`O` Loop In/Out · `C` Clear loop · `F` Fullscreen.
+- **Statistics:** Exact binomial `p`-value and per-trial breakdown revealed at the end, plus a **Quit** button in the header to stop the local server cleanly.
 
-To undo, run it again and choose **Remove fix**, or delete the clip's Fusion comp. Your source file is never changed. Every run is logged in `~/EvenReel/last_run.txt`.
+---
 
-## Tips and limits
+## How Even Reel Works
 
-- **Use raw generator output.** Upscaling or re-encoding first can hide or add patterns.
-- **Match the timeline to the clip.** 25 and 30 fps clips on a 24 fps timeline get converted by Resolve before the fix sees them.
-- **Small corrections only.** It moves frames by about one frame at most; it cannot repair large skipped chunks.
-- **Whole-frame timing.** It can't fix a hand that jumps while the background is smooth.
-- **Not for deliberate choppiness.** Stop-motion looks or hits timed to music will be smoothed too.
-- **Check fast motion.** Optical flow can warp hair, fast action and objects passing in front of each other. Lower Strength if you see it.
-- **Fine detail.** Fusion's optical flow can't track thin strands like hair, so they may shimmer. Lower Strength, add motion blur, or both.
-- **Render speed.** Optical flow is heavy, and motion blur adds a second pass. Turning on **Half Res** in the ER_Flow node is about four times faster.
+1. **Cut-aware analysis (`analyze.py`):** Measures frame-to-frame motion with OpenCV DIS optical flow and neighbor blend scores, detects hard cuts first so cuts never skew statistics, labels every frame (`clean`, `dup`, `hold_skip`, `blend`, `jump`), tests for periodic VAE ripples and periodic chunk jumps, and builds a smoothed content clock referencing clean frames only.
+2. **Lossless unwrap or GPU RIFE (`engine.py`):** Clean `25→24 fps` pulldown clips drop exact duplicates and write untouched frames at `24 fps`. All other fixes copy frames that land on originals and synthesize fractional frames with RIFE (`rife-v4.6`, auto `-u` UHD mode on 4K), with closed-loop timing verification to correct RIFE's non-linear time steps.
+3. **Color-matched ProRes 422 HQ:** Uses `zscale=matrix=709:range=limited` and preserves the source clip's transfer tag (`iec61966-2-1` vs `bt709`) plus exact NTSC fractional rates (`24000/1001`, `30000/1001`) so output matches your source clip's exact tone and audio sync in Resolve.
+
+---
 
 ## Troubleshooting
 
 | Problem | Fix |
 | --- | --- |
-| Not in the Scripts menu | Restart Resolve; check `Even Reel.py` is in `Fusion/Scripts/Utility` |
-| "Put the playhead over a video clip first" | Move the playhead onto the clip and run it again |
-| "Analyzer failed" | Run `bash install.sh` again; read `~/EvenReel/last_run.txt` |
-| No settings window appears | It ran on Auto; the result is in the log and in Workspace → Console |
-| Fix shows in the viewer but not in the render | Run Even Reel on the clip again |
-| Stutter returns after trimming the clip's start | Run Even Reel again so the fix lines up with the new trim |
-| Warping or smearing | Lower Strength on ER_Retime, or choose "Bad frames only" |
+| Not in the Scripts menu | Restart Resolve; verify `Even Reel.py` and `Video ABX.py` are in `Fusion/Scripts/Utility` |
+| Nothing happens | Check `~/EvenReel/last_run.txt` and `~/EvenReel/last_error.txt` |
+| File written but not in the bin | Resolve was closed or the project changed; import from the `Even Reel` folder next to the source. Check `Preferences → System → General → External scripting using: Local` |
+| "RIFE binary not found" | Run `bash install.sh` again |
 
-## How it works
+---
 
-`analyze.py` reads the clip with OpenCV and measures, for every frame, the optical-flow motion from the previous frame and how closely the frame matches a 50/50 mix of its neighbours. From that it labels each frame (clean, duplicate, stuck, blended, jump) and tests for a repeating stutter cycle. It then builds a content clock for the clip, smooths it with a filter matched to the detected cycle, and maps every output frame to a position between clean frames only.
+## Credits
 
-`Even Reel.py` runs inside Resolve. It calls the analyzer, then builds the Fusion chain: `ER_Pick` (a nearest-frame TimeStretcher that keeps only clean frames), `ER_Flow` (Optical Flow) and `ER_Retime` (a FlowStretcher keyed per frame from the analyzer).
-
-`tools/qa_sim.py` is a test helper: it analyzes clips, simulates the fix with OpenCV optical flow, and prints before/after numbers.
-
-```
-~/EvenReel/venv/bin/python analyze.py CLIP.mp4 --measure      # report only
-~/EvenReel/venv/bin/python tools/qa_sim.py out.json CLIP.mp4  # simulate the fix
-```
-
-## Contributing
-
-Bug reports and fixes are welcome through Issues and pull requests. A Windows port mainly needs the Python path in `Even Reel.py` (`venv/bin/python` → `venv\Scripts\python.exe`), the Resolve scripts folder path, and an install script.
+Frame interpolation by [RIFE](https://github.com/hzwer/Practical-RIFE) (Huang et al.), via [rife-ncnn-vulkan](https://github.com/nihui/rife-ncnn-vulkan) by nihui, downloaded at install time and subject to its own license. Video encoding by FFmpeg via [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT License. See [LICENSE](LICENSE).

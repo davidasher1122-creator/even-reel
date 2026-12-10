@@ -90,30 +90,43 @@ def find_cuts(motion, cutscore):
 
 
 # ------------------------------------------------------------------ label
-def label_frames(d, bl):
+def label_frames(d, bl, cuts=None):
     """d[i] = motion from frame i to i+1. Returns labels per frame, jump extras."""
     n = len(d) + 1
     labels = ["clean"] * n
     extra = np.zeros(n)
     if n < 8:
         return labels, extra
+    cut_set = set(cuts or ())
+    # mask cut spikes when estimating local speed so cuts don't distort neighbours
+    d_med = d.copy()
+    if cut_set:
+        med_all = float(np.median(d))
+        for ci in cut_set:
+            if 0 <= ci < len(d_med):
+                d_med[ci] = med_all
     # local speed from the larger half of nearby steps, so blends/holds don't drag it down
-    loc = np.array([np.percentile(d[max(0, i - 6):i + 7], 70) for i in range(len(d))])
-    moving = loc > 0.05 * max(np.median(d), 1e-6)
+    loc = np.array([np.percentile(d_med[max(0, i - 6):i + 7], 70) for i in range(len(d))])
+    moving = loc > 0.05 * max(np.median(d_med), 1e-6)
     rel = d / np.maximum(loc, 1e-6)
 
     k = 1
     while k < n - 1:
+        if (k - 1) in cut_set or k in cut_set:
+            k += 1
+            continue
         a, b = rel[k - 1], rel[k]          # step into k, step out of k
         if moving[k - 1] and a < 0.25:
             # stuck frame(s); allow a run of up to 2
             run = 1
-            while k + run < n - 1 and rel[k - 1 + run] < 0.25 and run < 3:
+            while (k + run < n - 1 and rel[k - 1 + run] < 0.25 and run < 3
+                   and (k - 1 + run) not in cut_set and (k + run) not in cut_set):
                 run += 1
             nxt = rel[k - 1 + run] if k - 1 + run < len(rel) else 1.0
             before = rel[k - 2] if k >= 2 else 1.0
             if run <= 2 and before > 0.4 and nxt > 0.4 and 2 <= k and k + run <= n - 2:
-                kind = "hold_skip" if nxt > 1 + 0.45 * run else "dup"
+                thresh = 1 + 0.45 * run
+                kind = "hold_skip" if (nxt > thresh or before > thresh) else "dup"
                 for j in range(k, k + run):
                     labels[j] = kind
                 k += run
@@ -139,11 +152,12 @@ def event_period(frames):
     return None
 
 
-def ripple_test(d, labels, max_period=48):
+def ripple_test(d, labels, max_period=48, cuts=None):
     loc = local_median(d, 6)
     r = d / np.maximum(loc, 1e-6) - 1.0
+    cut_set = set(cuts or ())
     badf = {k for k, l in enumerate(labels) if l in ("dup", "hold_skip", "blend")}
-    bad = np.array([(i in badf) or (i + 1 in badf) for i in range(len(d))])
+    bad = np.array([(i in badf) or (i + 1 in badf) or (i in cut_set) for i in range(len(d))])
     r[bad] = 0.0
     r = np.clip(r, -1.5, 1.5)
     r -= r.mean()
@@ -165,11 +179,13 @@ def ripple_test(d, labels, max_period=48):
     return {"period": P, "score": round(scores[P], 3), "peak_ratio": round(float(ratio), 2)}
 
 
-def periodic_jumps(d, labels, min_p=6, max_p=48):
+def periodic_jumps(d, labels, min_p=6, max_p=48, cuts=None):
     """Sparse spikes on a fixed cycle (e.g. chunk boundaries every 24 frames)."""
     loc = local_median(d, 6)
     rel = d / np.maximum(loc, 1e-6)
-    ok = np.array([labels[i] == "clean" and labels[i + 1] in ("clean", "jump") for i in range(len(d))])
+    cut_set = set(cuts or ())
+    ok = np.array([i not in cut_set and labels[i] == "clean" and labels[i + 1] in ("clean", "jump")
+                   for i in range(len(d))])
     base_sd = np.std(rel[ok]) if ok.any() else 1.0
     best = None
     for P in range(min_p, min(max_p, len(d) // 3) + 1):
@@ -188,19 +204,19 @@ def periodic_jumps(d, labels, min_p=6, max_p=48):
     return {"period": P, "phase": ph, "ratio": round(m, 2), "z": round(z, 1), "frames": [i + 1 for i in idx]}
 
 
-def detect(d, bl):
-    labels, extra = label_frames(d, bl)
+def detect(d, bl, cuts=None):
+    labels, extra = label_frames(d, bl, cuts=cuts)
     # frame-rate-conversion blends are systematic; one or two lone matches are noise
     bf = [k for k, l in enumerate(labels) if l == "blend"]
     if bf and (len(bf) < 3 or not event_period(bf)):
         labels = [l if l != "blend" else "clean" for l in labels]
-    ripple = ripple_test(d, labels)
+    ripple = ripple_test(d, labels, cuts=cuts)
     if ripple:
         # every frame is off by a cycle; individual "jumps" are part of it
         labels = [l if l != "jump" else "clean" for l in labels]
         extra[:] = 0
     else:
-        pj = periodic_jumps(d, labels)
+        pj = periodic_jumps(d, labels, cuts=cuts)
         if pj:
             loc = local_median(d, 6)
             for k in pj["frames"]:
@@ -214,6 +230,24 @@ def detect(d, bl):
     events = sorted(k for k, l in enumerate(labels) if l != "clean")
     return {"labels": labels, "extra": extra.tolist(), "ripple": ripple,
             "groups": groups, "event_period": event_period(events)}
+
+
+def can_unwrap_24fps(info, n, fps):
+    """True when a 25fps clip is a clean 24->25 pulldown (1 dupe every 24-25 frames)
+    that can be unwrapped losslessly to 24fps with zero frame interpolation."""
+    if not (24.8 <= float(fps) <= 25.2):
+        return False
+    if info.get("ripple"):
+        return False
+    g = info.get("groups", {})
+    if set(g.keys()) != {"dup"}:
+        return False
+    dupes = g["dup"]
+    p = event_period(dupes)
+    if p not in (24, 25):
+        return False
+    kept = n - len(dupes)
+    return abs(kept / 24.0 - n / float(fps)) <= 0.12
 
 
 def describe(info):
@@ -318,8 +352,11 @@ def plan_segment(d, info, mode="auto", period=0):
     return keep, fix, base
 
 
-def build(d, cs_, n, info, mode, period):
-    cuts = find_cuts(d, cs_) if mode != "off" else []
+def build(d, cs_, n, info, mode, period, cuts=None):
+    if cuts is None:
+        cuts = find_cuts(d, cs_) if mode != "off" else []
+    elif mode == "off":
+        cuts = []
     bounds = [0] + [c + 1 for c in cuts] + [n]
     keep_all, fix_all, base_all = [], np.zeros(n), np.zeros(n)
     for s, e in zip(bounds[:-1], bounds[1:]):
@@ -360,13 +397,15 @@ def main():
     a = ap.parse_args()
 
     d, cs_, n, fps, bl = read_motion(a.video)
-    info = detect(d, bl)
+    cuts = find_cuts(d, cs_)
+    info = detect(d, bl, cuts=cuts)
     res = {"video": a.video, "fps": fps, "frames": n, "summary": describe(info),
-           "detected_issue": issue_code(info), "before": report(d, bl, info),
+           "detected_issue": issue_code(info), "can_unwrap_24fps": can_unwrap_24fps(info, n, fps),
+           "before": report(d, bl, info),
            "ripple": info["ripple"], "events": {k: v for k, v in info["groups"].items()},
            "event_period": info["event_period"]}
     if not a.measure:
-        keep, fix, base, cuts = build(d, cs_, n, info, a.mode, a.period)
+        keep, fix, base, cuts = build(d, cs_, n, info, a.mode, a.period, cuts=cuts)
         res.update({"mode": a.mode, "cuts_after_frame": cuts, "keep": keep,
                     "packed_fix": [round(float(x), 4) for x in fix],
                     "packed_base": [round(float(x), 4) for x in base],
