@@ -86,7 +86,20 @@ def local_median(x, half=6, exclude_self=True):
 
 def find_cuts(motion, cutscore):
     loc = local_median(motion, 12)
-    return [i for i in range(len(motion)) if cutscore[i] > 0.45 and motion[i] > 4 * max(loc[i], 1e-6)]
+    cuts = []
+    for i in range(len(motion)):
+        ratio = motion[i] / max(loc[i], 1e-6)
+        if cutscore[i] > 0.45 and ratio > 4.0:
+            cuts.append(i)
+            continue
+        # Same-palette hard cuts (cohesive multi-shot scenes): moderate histogram
+        # shift paired with a sharp isolated optical-flow peak (whip-pans have high
+        # neighbouring motion and stay well below 3.8x).
+        if cutscore[i] > 0.16 and ratio > 3.8 and motion[i] > 12.0:
+            lo, hi = max(0, i - 2), min(len(motion), i + 3)
+            if all(motion[i] >= motion[j] for j in range(lo, hi) if j != i):
+                cuts.append(i)
+    return cuts
 
 
 # ------------------------------------------------------------------ label
@@ -191,7 +204,7 @@ def periodic_jumps(d, labels, min_p=6, max_p=48, cuts=None):
     for P in range(min_p, min(max_p, len(d) // 3) + 1):
         for ph in range(P):
             idx = [i for i in range(len(d)) if (i + 1) % P == ph and ok[i]]
-            if len(idx) < 3:
+            if len(idx) < 4:
                 continue
             m = float(np.mean(rel[idx]))
             z = (m - 1.0) / (base_sd / np.sqrt(len(idx)))

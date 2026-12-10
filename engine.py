@@ -227,9 +227,12 @@ def render_clip(path, out_dir, strength, model, workers, logf, resolve_bin=None,
                     hit = small_cache.get(p_)
                 if hit is not None:
                     return hit
-            im = cv2.imread(p_, cv2.IMREAD_GRAYSCALE)
-            h, w = im.shape
+            # Decode as BGR first (matching analyze.py) so libpng gAMA/sRGB chunks on
+            # ffmpeg source PNGs vs untagged RIFE PNGs never shift luminance in dark scenes.
+            im = cv2.imread(p_, cv2.IMREAD_COLOR)
+            h, w = im.shape[:2]
             g = cv2.resize(im, (480, int(round(h * 480 / w))), interpolation=cv2.INTER_AREA)
+            g = cv2.cvtColor(g, cv2.COLOR_BGR2GRAY)
             if use_cache:
                 with cache_lock:
                     small_cache[p_] = g
@@ -268,7 +271,9 @@ def render_clip(path, out_dir, strength, model, workers, logf, resolve_bin=None,
             full = pair_motion(fa, fb, A_, B_)
             if full < 0.3:          # nearly static: timing can't be measured, keep it
                 return
-            got = motion(A_, small(dst, use_cache=False)) / full
+            D_ = small(dst, use_cache=False)
+            da, db = motion(A_, D_), motion(D_, B_)
+            got = da / (da + db) if (da + db) > 1e-6 else t
             if abs(got - t) <= 0.03:
                 return
             # one correction step using the local slope of the typical curve
@@ -277,7 +282,9 @@ def render_clip(path, out_dir, strength, model, workers, logf, resolve_bin=None,
             ts2 = float(np.clip(ts + (t - got) / slope, 0.01, 0.99))
             tmp2 = dst + ".2.png"
             run_rife(fa, fb, ts2, tmp2)
-            got2 = motion(A_, small(tmp2, use_cache=False)) / full
+            D2_ = small(tmp2, use_cache=False)
+            da2, db2 = motion(A_, D2_), motion(D2_, B_)
+            got2 = da2 / (da2 + db2) if (da2 + db2) > 1e-6 else t
             if abs(got2 - t) < abs(got - t):
                 os.replace(tmp2, dst)
             else:
