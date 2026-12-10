@@ -127,7 +127,7 @@ Verify whether a cadence fix (or a new AI model) actually looks smoother without
 
 ## Contact & Feedback
 
-Questions, sample clips, or feedback? Reach me at **davidasher1122@gmail.com** or open an issue on [GitHub Issues](https://github.com/davidasher1122-creator/even-reel/issues).
+Questions, sample clips, or feedback? Reach me at **davidasher1122@gmail.com**, via my [GitHub profile](https://github.com/davidasher1122-creator), or open an issue on [GitHub Issues](https://github.com/davidasher1122-creator/even-reel/issues).
 
 ---
 
