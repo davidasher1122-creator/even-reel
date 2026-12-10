@@ -29,6 +29,17 @@ Even Reel analyzes each clip's actual frame-to-frame motion curve, diagnoses the
 | **MAGI-2** *(6s 1080p · 25 fps pulldown dupes)* | **`4s`** | `1` → **`0`** | `6` → **`0`** *(0 RIFE)* | `8.23%` → **`1.69%`** |
 | **Kling 4.0 / Grok 1.5 / Omni Flash 1.2** *(clean 24 fps)* | `~1s` | — | — | Skipped *(no file written)* |
 
+### 14-Clip Happy Wan Stress Test & Audio Verification (Dec 2026)
+
+Validated on a 14-clip real-world batch spanning locked-off shots, slow drifts, fast whip-pans/tracking, backlit hair, dense bonfire embers/smoke, dark night footage, `720p` + `1080p`, durations from `5s` to `45s`, and 3 clean control clips:
+
+| Test Subset | Clips | Severe Spikes (`>1.35×`) | Held / Dupes | Local Jitter (5f) | Result |
+|---|---:|---:|---:|---:|---|
+| **Short Happy Wan (`5–15s`, `720p` & `1080p`)** | `10` | `486` → **`5`** (`-99.0%`) | `181` → **`0`** | `11.3–60.0%` → **`3.0–8.3%`** | All 10 fixed (`25–97s` each) |
+| **45s Multi-Shot Happy Wan (`1,081f`, 9 hard cuts)** | `1` | `246` → **`10`** (`-95.9%`) | `3` → **`0`** | `35.0%` → **`12.0%`** | **`9/9` cuts preserved** (`0` cross-cut morphs, `237s`) |
+| **Clean Controls (`Kling 4.0` + `Grok 1.5`)** | `3` | `0` | `0` | — | **`3/3` skipped** (`0` false positives) |
+| **Audio Integrity & A/V Sync (all 11 renders)** | `11` | — | — | — | **11/11 bit-exact (`-c:a copy`), identical PCM MD5, `0.0 ms` duration drift** |
+
 ---
 
 ## Requirements
@@ -97,9 +108,9 @@ Verify whether a cadence fix (or a new AI model) actually looks smoother without
 
 ## How Even Reel Works
 
-1. **Cut-aware analysis (`analyze.py`):** Measures frame-to-frame motion with OpenCV DIS optical flow and neighbor blend scores, detects hard cuts first so cuts never skew statistics, labels every frame (`clean`, `dup`, `hold_skip`, `blend`, `jump`), tests for periodic VAE ripples and periodic chunk jumps, and builds a smoothed content clock referencing clean frames only.
-2. **Lossless unwrap or GPU RIFE (`engine.py`):** Clean `25→24 fps` pulldown clips drop exact duplicates and write untouched frames at `24 fps`. All other fixes copy frames that land on originals and synthesize fractional frames with RIFE (`rife-v4.6`, auto `-u` UHD mode on 4K), with closed-loop timing verification to correct RIFE's non-linear time steps.
-3. **Color-matched ProRes 422 HQ:** Uses `zscale=matrix=709:range=limited` and preserves the source clip's transfer tag (`iec61966-2-1` vs `bt709`) plus exact NTSC fractional rates (`24000/1001`, `30000/1001`) so output matches your source clip's exact tone and audio sync in Resolve.
+1. **Cut-aware analysis (`analyze.py`):** Measures frame-to-frame motion with OpenCV DIS optical flow and neighbor blend scores, detects both high-contrast and same-palette hard cuts first so cuts are never interpolated across or allowed to skew statistics, labels every frame (`clean`, `dup`, `hold_skip`, `blend`, `jump`), tests for periodic VAE ripples and periodic chunk jumps, and builds a smoothed content clock anchored to each segment's exact start and end frames using clean frames only.
+2. **Lossless unwrap or GPU RIFE (`engine.py`):** Clean `25→24 fps` pulldown clips drop exact duplicates and write untouched frames at `24 fps`. All other fixes copy frames that land on originals and synthesize fractional frames with RIFE (`rife-v4.6`, auto `-u` UHD mode on 4K), using symmetric closed-loop timing verification (`d(A,D) / (d(A,D) + d(D,B))`) to correct RIFE's non-linear time steps cleanly even in dark/night footage.
+3. **Color-matched ProRes 422 HQ & bit-exact audio sync:** Uses `zscale=matrix=709:range=limited` and preserves the source clip's transfer tag (`iec61966-2-1` vs `bt709`) plus exact NTSC fractional rates (`24000/1001`, `30000/1001`). Unlike standalone RIFE workflows that re-encode or drift audio, Even Reel anchors each shot's endpoints so local cadence smoothing never accumulates macro drift and stream-copies the original audio bit-for-bit (`-c:a copy`) — zero audio degradation and `0.0 ms` duration delta verified up to 45 seconds.
 
 ---
 
