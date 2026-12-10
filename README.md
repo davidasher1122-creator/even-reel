@@ -125,6 +125,12 @@ Verify whether a cadence fix (or a new AI model) actually looks smoother without
 
 ---
 
+## Contact & Feedback
+
+Questions, sample clips, or feedback? Reach me at **davidasher1122@gmail.com** or open an issue on [GitHub Issues](https://github.com/davidasher1122-creator/even-reel/issues).
+
+---
+
 ## Credits
 
 Frame interpolation by [RIFE](https://github.com/hzwer/Practical-RIFE) (Huang et al.), via [rife-ncnn-vulkan](https://github.com/nihui/rife-ncnn-vulkan) by nihui, downloaded at install time and subject to its own license. Video encoding by FFmpeg via [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg).
