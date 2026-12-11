@@ -65,6 +65,22 @@ def ffmpeg_exe():
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
+_passthrough_cache = {}
+
+
+def passthrough_flag(ff):
+    """'-fps_mode passthrough' on FFmpeg 5.1+ (FFmpeg 8+ dropped '-vsync'), '-vsync 0' on older builds."""
+    if ff not in _passthrough_cache:
+        try:
+            r = subprocess.run([ff, "-hide_banner", "-h", "long"], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=10)
+            new = "-fps_mode" in (r.stdout + r.stderr)
+        except Exception:
+            new = True
+        _passthrough_cache[ff] = ["-fps_mode", "passthrough"] if new else ["-vsync", "0"]
+    return _passthrough_cache[ff]
+
+
 def vt_exe():
     return VT_BIN if os.path.isfile(VT_BIN) and os.access(VT_BIN, os.X_OK) else None
 
@@ -337,7 +353,7 @@ def render_with_rife(path, out_path, plan_items, out_rate, meta, model, workers,
         in_matrix = "bt2020" if meta["colorspace"] == "bt2020nc" else "bt709"
         # Explicit BT.709 limited->full RGB conversion prevents FFmpeg's default BT.601 luma shift
         subprocess.run([
-            ff, "-v", "error", "-i", path, "-vsync", "0",
+            ff, "-v", "error", "-i", path, *passthrough_flag(ff),
             "-vf", f"scale=in_color_matrix={in_matrix}:in_range=limited:out_range=full:flags=accurate_rnd+full_chroma_int,format={pix}",
             os.path.join(src_dir, "%06d.png"),
         ], check=True)
