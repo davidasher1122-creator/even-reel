@@ -63,7 +63,7 @@ Even Reel analyzes each clip's actual frame-to-frame motion curve, diagnoses the
 
 ## Using Even Reel
 
-- **Standalone Mac App (no Resolve needed):** Double-click **`Even Reel.app`** to pick one or more clips—or drag & drop clips or entire folders straight onto its icon. Fixed ProRes 422 HQ copies (`<clip>_ER.mov`) are written into an `Even Reel/` folder next to each source with macOS progress notifications.
+- **Standalone Mac App (no Resolve needed):** Open **`Even Reel.app`** from `/Applications` — drag & drop clips or entire folders into the window (or click **Choose Clips…**), pick **ProRes 422 HQ (`.mov`)** or **HEVC (`.mp4`)**, choose an output folder (defaults to an `Even Reel/` folder next to each clip), watch live per-clip cadence diagnosis & progress, and click **Reveal in Finder** or **ABX** right on each finished clip.
 - **Inside DaVinci Resolve:**
   1. Select one or more clips in the **Media Pool** *(or park your playhead over a clip on the timeline)*.
   2. Choose **Workspace → Scripts → Utility → Even Reel**.

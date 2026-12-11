@@ -237,21 +237,29 @@ def build_frame_plan(pl, keep_fps):
     return items, copies, mixes, False
 
 
-def render_with_vt(path, out_path, plan_items, out_rate, meta, name, logf):
-    """Render ProRes 422 HQ natively via Apple VideoToolbox + bit-exact FFmpeg audio mux."""
+def emit_event(enabled, payload):
+    if enabled:
+        print("EVENREEL_EVENT:" + json.dumps(payload), flush=True)
+
+
+def render_with_vt(path, out_path, plan_items, out_rate, meta, name, logf, codec="prores", events=False):
+    """Render ProRes 422 HQ (.mov) or HEVC (.mp4) via Apple VideoToolbox + bit-exact FFmpeg audio mux."""
     exe = vt_exe()
     if not exe:
         raise RuntimeError("evenreel-vt binary not found")
     fps_num, fps_den = parse_rate_fraction(out_rate)
     tmp_dir = tempfile.mkdtemp(prefix="er_vt_" + name[:20] + "_")
+    is_mp4 = (codec == "mp4")
     try:
-        vt_out = os.path.join(tmp_dir, "video.mov") if meta["audio"] else out_path
+        ext = ".mp4" if is_mp4 else ".mov"
+        vt_out = os.path.join(tmp_dir, "video" + ext) if meta["audio"] else out_path
         job_path = os.path.join(tmp_dir, "job.json")
         job = {
             "inputPath": os.path.abspath(path),
             "outputPath": os.path.abspath(vt_out),
             "fpsNum": fps_num,
             "fpsDen": fps_den,
+            "codec": "mp4" if is_mp4 else "prores",
             "prefer10Bit": bool(meta["deep"]),
             "plan": plan_items,
         }
@@ -275,6 +283,7 @@ def render_with_vt(path, out_path, plan_items, out_rate, meta, name, logf):
             mtype = msg.get("type")
             if mtype == "progress":
                 done, total = msg.get("done", 0), msg.get("total", 0)
+                emit_event(events, {"event": "progress", "clip": path, "done": done, "total": total, "stage": "vt"})
                 if total > 0 and (done == total or done % 60 < 5):
                     log(f"{name}: VT {done}/{total}", logf)
             elif mtype == "done":
@@ -287,22 +296,37 @@ def render_with_vt(path, out_path, plan_items, out_rate, meta, name, logf):
             raise RuntimeError(last_err or stderr_out.strip() or f"evenreel-vt exited with code {rc}")
 
         if meta["audio"]:
+            emit_event(events, {"event": "progress", "clip": path, "done": len(plan_items), "total": len(plan_items), "stage": "mux"})
             ff = ffmpeg_exe()
+            movflags = "+faststart+write_colr" if is_mp4 else "+write_colr"
             mux_cmd = [
                 ff, "-v", "error", "-y",
                 "-i", vt_out, "-i", path,
                 "-map", "0:v:0", "-map", "1:a",
                 "-c:v", "copy", "-c:a", "copy",
-                "-movflags", "+write_colr",
+                "-movflags", movflags,
                 out_path,
             ]
-            subprocess.run(mux_cmd, check=True)
+            r = subprocess.run(mux_cmd, capture_output=True, text=True)
+            if r.returncode != 0 and is_mp4:
+                # Fallback to AAC if source audio codec (e.g. PCM in MOV) isn't MP4-compatible
+                mux_cmd = [
+                    ff, "-v", "error", "-y",
+                    "-i", vt_out, "-i", path,
+                    "-map", "0:v:0", "-map", "1:a",
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "256k",
+                    "-movflags", movflags,
+                    out_path,
+                ]
+                subprocess.run(mux_cmd, check=True)
+            elif r.returncode != 0:
+                raise RuntimeError(r.stderr[-400:] or f"FFmpeg audio mux failed ({r.returncode})")
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
-def render_with_rife(path, out_path, plan_items, out_rate, meta, model, workers, name, logf):
-    """Fallback GPU renderer via rife-ncnn-vulkan + exact BT.709 color-matched ProRes 422 HQ."""
+def render_with_rife(path, out_path, plan_items, out_rate, meta, model, workers, name, logf, codec="prores", events=False):
+    """Fallback GPU renderer via rife-ncnn-vulkan + exact BT.709 color-matched ProRes 422 HQ or MP4."""
     tmp = tempfile.mkdtemp(prefix="er_" + name[:20] + "_")
     try:
         src_dir, out_frames = os.path.join(tmp, "src"), os.path.join(tmp, "out")
@@ -415,48 +439,72 @@ def render_with_rife(path, out_path, plan_items, out_rate, meta, model, workers,
             with cf.ThreadPoolExecutor(max_workers=workers) as ex:
                 for _ in ex.map(interp, jobs):
                     done += 1
+                    if done % 5 == 0 or done == len(jobs):
+                        emit_event(events, {"event": "progress", "clip": path, "done": done, "total": len(jobs), "stage": "rife"})
                     if done % 25 == 0 or done == len(jobs):
                         log(f"{name}: built {done}/{len(jobs)}", logf)
 
         cmd = [ff, "-v", "error", "-y", "-framerate", out_rate, "-i", os.path.join(out_frames, "%06d.png")]
+        cp, ct, cs = meta["color_primaries"], meta["color_trc"], meta["colorspace"]
+        is_mp4 = (codec == "mp4")
         if meta["audio"]:
             cmd += ["-i", path, "-map", "0:v", "-map", "1:a", "-c:a", "copy"]
-        cp, ct, cs = meta["color_primaries"], meta["color_trc"], meta["colorspace"]
+        out_pix = "yuv420p" if is_mp4 else "yuv422p10le"
         vf = (
             f"scale=in_range=full:out_color_matrix={in_matrix}:out_range=limited:flags=accurate_rnd+full_chroma_int,"
             f"setparams=color_primaries={cp}:color_trc={ct}:colorspace={cs}:range=tv,"
-            f"format=yuv422p10le"
+            f"format={out_pix}"
         )
-        cmd += [
-            "-vf", vf,
-            "-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0",
-            "-color_range", "tv", "-color_primaries", cp, "-color_trc", ct, "-colorspace", cs,
-            "-movflags", "+write_colr",
-            out_path,
-        ]
+        if is_mp4:
+            cmd += [
+                "-vf", vf,
+                "-c:v", "libx264", "-crf", "14", "-preset", "fast",
+                "-color_range", "tv", "-color_primaries", cp, "-color_trc", ct, "-colorspace", cs,
+                "-movflags", "+faststart+write_colr",
+                out_path,
+            ]
+        else:
+            cmd += [
+                "-vf", vf,
+                "-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0",
+                "-color_range", "tv", "-color_primaries", cp, "-color_trc", ct, "-colorspace", cs,
+                "-movflags", "+write_colr",
+                out_path,
+            ]
         subprocess.run(cmd, check=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 def render_clip(path, out_dir, strength, model, workers, logf, resolve_bin=None, project=None,
-                keep_fps=False, engine_choice="auto"):
+                keep_fps=False, engine_choice="auto", codec="prores", events=False):
     t0 = time.time()
     name = os.path.splitext(os.path.basename(path))[0]
     out_dir = out_dir or os.path.join(os.path.dirname(os.path.abspath(path)), "Even Reel")
     os.makedirs(out_dir, exist_ok=True)
-    out_path = os.path.join(out_dir, name + "_ER.mov")
+    out_ext = ".mp4" if codec == "mp4" else ".mov"
+    out_path = os.path.join(out_dir, name + "_ER" + out_ext)
     meta = probe(path)
     log(f"{name}: {meta['w']}x{meta['h']} {meta['rate']} fps, {meta['frames']} frames", logf)
+    emit_event(events, {
+        "event": "clip_start", "clip": path, "name": os.path.basename(path),
+        "w": meta["w"], "h": meta["h"], "rate": meta["rate"], "frames": meta["frames"],
+    })
 
     pl = plan(path, strength)
     log(f"{name}: detected {pl['summary']}", logf)
     if pl["issue"] == "clean" and pl["replaced"] == 0:
         log(f"{name}: nothing to fix, no file written", logf)
-        return {"clip": path, "result": "clean", "summary": pl["summary"]}
+        res = {"clip": path, "result": "clean", "summary": pl["summary"]}
+        emit_event(events, {"event": "clip_done", **res})
+        return res
 
     plan_items, copies, mixes, unwrapped = build_frame_plan(pl, keep_fps)
     out_rate = "24" if unwrapped else meta["rate"]
+    emit_event(events, {
+        "event": "analyzed", "clip": path, "summary": pl["summary"], "issue": pl["issue"],
+        "unwrapped_24fps": unwrapped, "kept": copies, "interp": mixes, "total": len(plan_items),
+    })
     if unwrapped:
         log(f"{name}: lossless 25->24 fps unwrap ({copies} original frames kept, {pl['replaced']} dupes dropped, 0 interpolation)", logf)
     else:
@@ -473,27 +521,29 @@ def render_clip(path, out_dir, strength, model, workers, logf, resolve_bin=None,
     engine_used = "rife"
     if use_vt:
         try:
-            render_with_vt(path, out_path, plan_items, out_rate, meta, name, logf)
+            render_with_vt(path, out_path, plan_items, out_rate, meta, name, logf, codec=codec, events=events)
             engine_used = "videotoolbox"
         except Exception as e:
             if engine_choice == "vt":
                 raise
             log(f"{name}: VideoToolbox fallback ({e}); retrying with RIFE", logf)
-            render_with_rife(path, out_path, plan_items, out_rate, meta, model, workers, name, logf)
+            render_with_rife(path, out_path, plan_items, out_rate, meta, model, workers, name, logf, codec=codec, events=events)
             engine_used = "rife"
     else:
-        render_with_rife(path, out_path, plan_items, out_rate, meta, model, workers, name, logf)
+        render_with_rife(path, out_path, plan_items, out_rate, meta, model, workers, name, logf, codec=codec, events=events)
         engine_used = "rife"
 
     secs = round(time.time() - t0, 1)
     log(f"{name}: wrote {out_path} in {secs}s ({engine_used})", logf)
     if resolve_bin:
         resolve_import(out_path, resolve_bin, project, logf)
-    return {
+    res = {
         "clip": path, "result": "fixed", "output": out_path, "summary": pl["summary"],
-        "engine": engine_used, "unwrapped_24fps": unwrapped,
+        "engine": engine_used, "unwrapped_24fps": unwrapped, "codec": codec,
         "kept_frames": copies, "interp_frames": mixes, "seconds": secs,
     }
+    emit_event(events, {"event": "clip_done", **res})
+    return res
 
 
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
@@ -508,7 +558,7 @@ def expand_inputs(paths):
         if ap in seen or not os.path.isfile(ap):
             return
         ext = os.path.splitext(ap)[1].lower()
-        if ext not in VIDEO_EXTS or ap.endswith(("_ER.mov", "_ER2.mov")):
+        if ext not in VIDEO_EXTS or ap.endswith(("_ER.mov", "_ER2.mov", "_ER.mp4")):
             return
         seen.add(ap)
         out.append(ap)
@@ -532,11 +582,14 @@ def main():
     ap.add_argument("--strength", type=float, default=100)
     ap.add_argument("--engine", default="auto", choices=["auto", "vt", "rife"],
                     help="interpolation backend: auto (Apple VideoToolbox if supported, else RIFE), vt, or rife")
+    ap.add_argument("--codec", default="prores", choices=["prores", "mp4"],
+                    help="output format: prores (ProRes 422 HQ .mov) or mp4 (high-bitrate HEVC .mp4)")
     ap.add_argument("--model", default="rife-v4.6")
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--keep-fps", action="store_true", help="keep 25fps via interpolation instead of lossless 24fps pulldown unwrap")
     ap.add_argument("--log", default=os.path.join(HERE, "last_run.txt"))
     ap.add_argument("--json", help="write a JSON summary here")
+    ap.add_argument("--events", action="store_true", help="emit EVENREEL_EVENT JSON lines for GUI progress")
     ap.add_argument("--resolve-bin", help="import finished files into this bin of the open Resolve project")
     ap.add_argument("--project", help="only import while this Resolve project is open")
     ap.add_argument("--no-notify", action="store_true", help="suppress macOS notification banners")
@@ -545,6 +598,7 @@ def main():
     if not clips:
         msg = "No video clips found to process."
         log(msg, a.log)
+        emit_event(a.events, {"event": "batch_done", "fixed": 0, "clean": 0, "failed": 0})
         if not a.no_notify:
             notify("Even Reel", msg)
         return
@@ -559,10 +613,12 @@ def main():
             try:
                 results.append(render_clip(c, a.out, a.strength, a.model, a.workers, a.log,
                                            a.resolve_bin, a.project, keep_fps=a.keep_fps,
-                                           engine_choice=a.engine))
+                                           engine_choice=a.engine, codec=a.codec, events=a.events))
             except Exception as e:  # keep going with the other clips
                 log(f"{os.path.basename(c)}: FAILED {e}", a.log)
-                results.append({"clip": c, "result": "failed", "error": str(e)})
+                err_res = {"clip": c, "result": "failed", "error": str(e)}
+                emit_event(a.events, {"event": "clip_done", **err_res})
+                results.append(err_res)
         if a.json:
             json.dump(results, open(a.json, "w"), indent=1)
         fixed = sum(r.get("result") == "fixed" for r in results)
@@ -570,6 +626,7 @@ def main():
         failed = sum(r.get("result") == "failed" for r in results)
         summary = f"{fixed} fixed, {clean} already clean" + (f", {failed} failed" if failed else "")
         log(f"all done: {summary}", a.log)
+        emit_event(a.events, {"event": "batch_done", "fixed": fixed, "clean": clean, "failed": failed})
         if not a.no_notify:
             if fixed and a.resolve_bin:
                 notify("Even Reel — Done", f"{summary} (imported to '{a.resolve_bin}' bin)")

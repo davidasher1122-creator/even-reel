@@ -27,6 +27,7 @@ struct JobSpec: Decodable {
     let outputPath: String
     let fpsNum: Int
     let fpsDen: Int
+    let codec: String?       // "prores" (default) | "mp4"
     let prefer10Bit: Bool?
     let plan: [PlanItem]
 }
@@ -264,13 +265,29 @@ func runJob(_ spec: JobSpec) async throws {
         fail("AVAssetReader failed to start: \(reader.error?.localizedDescription ?? "unknown")")
     }
 
-    // Set up AVAssetWriter (ProRes 422 HQ, preserving color tags & rotation transform)
-    let writer = try AVAssetWriter(outputURL: outURL, fileType: .mov)
-    var videoSettings: [String: Any] = [
-        AVVideoCodecKey: AVVideoCodecType.proRes422HQ,
-        AVVideoWidthKey: width,
-        AVVideoHeightKey: height
-    ]
+    // Set up AVAssetWriter (ProRes 422 HQ .mov or high-bitrate HEVC .mp4, preserving color tags & rotation)
+    let isMP4 = (spec.codec?.lowercased() == "mp4")
+    let fileType: AVFileType = isMP4 ? .mp4 : .mov
+    let writer = try AVAssetWriter(outputURL: outURL, fileType: fileType)
+    var videoSettings: [String: Any]
+    if isMP4 {
+        let fpsVal = Double(spec.fpsNum) / Double(max(1, spec.fpsDen))
+        let targetBitrate = max(18_000_000, min(120_000_000, Int(Double(width * height) * fpsVal * 0.35)))
+        videoSettings = [
+            AVVideoCodecKey: AVVideoCodecType.hevc,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: targetBitrate
+            ]
+        ]
+    } else {
+        videoSettings = [
+            AVVideoCodecKey: AVVideoCodecType.proRes422HQ,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height
+        ]
+    }
     if let cp = colorProps {
         videoSettings[AVVideoColorPropertiesKey] = cp
     }

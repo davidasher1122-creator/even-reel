@@ -18,7 +18,7 @@ fi
 
 mkdir -p "$DEST/rife" "$DEST/vt"
 if [ "$HERE" != "$DEST" ]; then
-  cp "$HERE/analyze.py" "$HERE/engine.py" "$HERE/Even Reel.py" "$HERE/abx.py" "$HERE/Video ABX.py" "$HERE/vt_render.swift" "$DEST/"
+  cp "$HERE/analyze.py" "$HERE/engine.py" "$HERE/Even Reel.py" "$HERE/abx.py" "$HERE/Video ABX.py" "$HERE/vt_render.swift" "$HERE/EvenReelApp.swift" "$DEST/"
 fi
 
 if [ ! -x "$DEST/venv/bin/python" ]; then
@@ -69,49 +69,112 @@ if [ ! -w "$APP_DIR" ]; then
   mkdir -p "$APP_DIR"
 fi
 
-# Build the native double-clickable / drag-and-drop macOS Even Reel droplet
-TMP_ER="$(mktemp /tmp/even_reel.XXXXXX.applescript)"
-cat <<'APPLESCRIPT' > "$TMP_ER"
-on run
-    try
-        set picked to choose file with prompt "Even Reel — Choose one or more video clips to smooth:" with multiple selections allowed
-    on error
-        return
-    end try
-    launchEvenReel(picked)
-end run
-
-on open droppedItems
-    if (count of droppedItems) is 0 then return
-    launchEvenReel(droppedItems)
-end open
-
-on launchEvenReel(itemList)
-    set homeDir to POSIX path of (path to home folder)
-    set py to homeDir & "EvenReel/venv/bin/python"
-    set enginePath to homeDir & "EvenReel/engine.py"
-    set logPath to homeDir & "EvenReel/last_run.txt"
-    set errPath to homeDir & "EvenReel/last_error.txt"
-    set argStr to ""
-    repeat with f in itemList
-        set argStr to argStr & " " & quoted form of (POSIX path of f)
-    end repeat
-    set n to count of itemList
-    if n is 1 then
-        set msg to "Processing 1 item in the background..."
-    else
-        set msg to "Processing " & n & " items in the background..."
-    end if
-    display notification msg with title "Even Reel — Started"
-    set cmd to quoted form of py & " " & quoted form of enginePath & argStr & " --log " & quoted form of logPath & " >/dev/null 2>>" & quoted form of errPath & " &"
-    do shell script cmd
-end launchEvenReel
-APPLESCRIPT
-
+# Build the native SwiftUI macOS Even Reel.app
 ER_APP="$APP_DIR/Even Reel.app"
 rm -rf "$ER_APP"
-osacompile -o "$ER_APP" "$TMP_ER"
-rm -f "$TMP_ER"
+if command -v swiftc >/dev/null 2>&1 && [ -f "$DEST/EvenReelApp.swift" ]; then
+  echo "Building native SwiftUI Even Reel.app ..."
+  mkdir -p "$ER_APP/Contents/MacOS" "$ER_APP/Contents/Resources"
+  swiftc -parse-as-library -O -target arm64-apple-macosx14.0 \
+    "$DEST/EvenReelApp.swift" -o "$ER_APP/Contents/MacOS/Even Reel"
+
+  # Generate a sleek native macOS app icon (.icns) using Swift AppKit + iconutil
+  ICON_TMP="$(mktemp -d /tmp/er_icon.XXXXXX)"
+  ICONSET="$ICON_TMP/AppIcon.iconset"
+  mkdir -p "$ICONSET"
+  swift - "$ICON_TMP/icon_1024.png" <<'SWIFTICON' 2>/dev/null || true
+import AppKit
+let outPath = CommandLine.arguments[1]
+let size = NSSize(width: 1024, height: 1024)
+let img = NSImage(size: size)
+img.lockFocus()
+let rect = NSRect(origin: .zero, size: size)
+let bgPath = NSBezierPath(roundedRect: rect.insetBy(dx: 48, dy: 48), xRadius: 210, yRadius: 210)
+let grad = NSGradient(colors: [
+    NSColor(calibratedRed: 0.08, green: 0.12, blue: 0.22, alpha: 1.0),
+    NSColor(calibratedRed: 0.05, green: 0.32, blue: 0.58, alpha: 1.0),
+    NSColor(calibratedRed: 0.08, green: 0.56, blue: 0.78, alpha: 1.0)
+])!
+grad.draw(in: bgPath, angle: -45)
+
+// Smooth cadence wave + film frame ticks
+NSColor(calibratedWhite: 1.0, alpha: 0.16).setFill()
+for i in 0..<5 {
+    let x = CGFloat(190 + i * 155)
+    NSBezierPath(roundedRect: NSRect(x: x, y: 760, width: 88, height: 52), xRadius: 14, yRadius: 14).fill()
+    NSBezierPath(roundedRect: NSRect(x: x, y: 212, width: 88, height: 52), xRadius: 14, yRadius: 14).fill()
+}
+let wave = NSBezierPath()
+wave.lineWidth = 54
+wave.lineCapStyle = .round
+wave.lineJoinStyle = .round
+let pts: [(CGFloat, CGFloat)] = [
+    (180, 512), (300, 620), (430, 410), (570, 610), (710, 430), (844, 512)
+]
+wave.move(to: NSPoint(x: pts[0].0, y: pts[0].1))
+for i in 1..<pts.count {
+    let prev = pts[i - 1], cur = pts[i]
+    let midX = (prev.0 + cur.0) * 0.5
+    wave.curve(to: NSPoint(x: cur.0, y: cur.1),
+               controlPoint1: NSPoint(x: midX, y: prev.1),
+               controlPoint2: NSPoint(x: midX, y: cur.1))
+}
+NSColor.white.setStroke()
+wave.stroke()
+img.unlockFocus()
+if let tiff = img.tiffRepresentation,
+   let rep = NSBitmapImageRep(data: tiff),
+   let png = rep.representation(using: .png, properties: [:]) {
+    try? png.write(to: URL(fileURLWithPath: outPath))
+}
+SWIFTICON
+  if [ -f "$ICON_TMP/icon_1024.png" ]; then
+    for sz in 16 32 128 256 512; do
+      sips -z $sz $sz "$ICON_TMP/icon_1024.png" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null 2>&1
+      sz2=$((sz * 2))
+      sips -z $sz2 $sz2 "$ICON_TMP/icon_1024.png" --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null 2>&1
+    done
+    iconutil -c icns "$ICONSET" -o "$ER_APP/Contents/Resources/AppIcon.icns" 2>/dev/null || true
+  fi
+  rm -rf "$ICON_TMP"
+
+  cat <<'PLIST' > "$ER_APP/Contents/Info.plist"
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDisplayName</key><string>Even Reel</string>
+  <key>CFBundleExecutable</key><string>Even Reel</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIdentifier</key><string>com.evenreel.app</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>Even Reel</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>2.0.0</string>
+  <key>CFBundleVersion</key><string>2.0.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Video or Folder</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.movie</string>
+        <string>public.mpeg-4</string>
+        <string>com.apple.quicktime-movie</string>
+        <string>public.folder</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>
+PLIST
+  codesign --force --deep --sign - "$ER_APP" >/dev/null 2>&1 || true
+fi
 
 # Build the native double-clickable / drag-and-drop macOS Video ABX droplet
 TMP_SCPT="$(mktemp /tmp/video_abx.XXXXXX.applescript)"
