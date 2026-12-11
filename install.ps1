@@ -91,6 +91,11 @@ if ((Resolve-Path $Here).Path -ne (Resolve-Path $Dest).Path) {
     # Shared Mac/Windows helpers; the engine and Resolve menu scripts import it from $Dest
     $plat = Join-Path $Here "er_platform.py"
     if (Test-Path -LiteralPath $plat) { Copy-Item -LiteralPath $plat -Destination $Dest -Force }
+    # Desktop app window (optional files, copied when present)
+    foreach ($f in @("even_reel_gui.py", "requirements-gui.txt")) {
+        $src = Join-Path $Here $f
+        if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $Dest -Force }
+    }
 }
 
 # ---- 3. Python environment ---------------------------------------------------
@@ -137,6 +142,32 @@ Step "Checking Python packages"
 & $VenvPy -c "import cv2, numpy, imageio_ffmpeg; print('Python packages OK'); print('FFmpeg: ' + imageio_ffmpeg.get_ffmpeg_exe())"
 if ($LASTEXITCODE -ne 0) { Fail "Python packages did not import correctly." }
 
+# ---- 5b. Desktop app window (Even Reel app) ----------------------------------
+$Gui = Join-Path $Dest "even_reel_gui.py"
+$GuiReq = Join-Path $Dest "requirements-gui.txt"
+$AppShortcut = $null
+if ((Test-Path -LiteralPath $Gui) -and (Test-Path -LiteralPath $GuiReq)) {
+    Step "Installing the Even Reel app window (PySide6)"
+    & $VenvPy -m pip install --quiet -r $GuiReq
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Could not install the app window; the Resolve menu scripts still work." -ForegroundColor Yellow
+    } else {
+        $Pyw = Join-Path $Dest "venv\Scripts\pythonw.exe"
+        $shell = New-Object -ComObject WScript.Shell
+        $places = @([Environment]::GetFolderPath("Desktop"), (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"))
+        foreach ($dir in $places) {
+            if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { continue }
+            $lnk = $shell.CreateShortcut((Join-Path $dir "Even Reel.lnk"))
+            $lnk.TargetPath = $Pyw
+            $lnk.Arguments = '"' + $Gui + '"'
+            $lnk.WorkingDirectory = $Dest
+            $lnk.Description = "Even Reel"
+            $lnk.Save()
+        }
+        $AppShortcut = "Even Reel shortcut on your Desktop and Start menu"
+    }
+}
+
 # ---- 6. DaVinci Resolve menu scripts -----------------------------------------
 Step "Adding menu scripts to DaVinci Resolve"
 New-Item -ItemType Directory -Force -Path $Scripts | Out-Null
@@ -150,4 +181,5 @@ Write-Host ""
 Write-Host "Done!" -ForegroundColor Green
 Write-Host "  1. DaVinci Resolve: restart Resolve -> Workspace > Scripts > Utility > Even Reel"
 Write-Host "  2. Blind-test 2 clips: Workspace > Scripts > Utility > Video ABX"
+if ($AppShortcut) { Write-Host "  3. Standalone app (smoothing + ABX): $AppShortcut" }
 Write-Host "  Renderer on Windows: RIFE ($($RifeExe.FullName))"
