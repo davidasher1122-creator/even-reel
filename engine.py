@@ -16,7 +16,6 @@ bin of the running Resolve project.
 """
 import argparse
 import concurrent.futures as cf
-import fcntl
 import json
 import os
 import shutil
@@ -31,6 +30,8 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import analyze as A  # noqa: E402
+import er_platform as P  # noqa: E402
+from er_platform import notify  # noqa: E402  (macOS banner / Windows toast)
 
 RIFE_DIR = os.path.join(HERE, "rife")
 VT_BIN = os.path.join(HERE, "vt", "evenreel-vt")
@@ -42,22 +43,9 @@ NTSC_RATES = {
     "119.88": "120000/1001",
 }
 
-RESOLVE_API = "/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting"
-RESOLVE_LIB = "/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Libraries/Fusion/fusionscript.so"
+RESOLVE_API, RESOLVE_LIB = P.resolve_script_paths()
 
 _vt_supported_cache = None
-
-
-def notify(title, message):
-    """Show a non-blocking macOS notification banner (best-effort)."""
-    try:
-        esc = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')
-        subprocess.run(
-            ["osascript", "-e", f'display notification "{esc(message)}" with title "{esc(title)}"'],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
-        )
-    except Exception:
-        pass
 
 
 def ffmpeg_exe():
@@ -82,6 +70,8 @@ def passthrough_flag(ff):
 
 
 def vt_exe():
+    if not P.IS_MAC:  # VideoToolbox is Apple-only
+        return None
     return VT_BIN if os.path.isfile(VT_BIN) and os.access(VT_BIN, os.X_OK) else None
 
 
@@ -94,7 +84,7 @@ def vt_supported():
         _vt_supported_cache = False
         return False
     try:
-        r = subprocess.run([exe, "--check"], capture_output=True, text=True, timeout=5)
+        r = subprocess.run([exe, "--check"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
         data = json.loads(r.stdout.strip()) if r.returncode == 0 else {}
         _vt_supported_cache = bool(data.get("supported"))
     except Exception:
@@ -104,8 +94,8 @@ def vt_supported():
 
 def rife_exe():
     for root, _, files in os.walk(RIFE_DIR):
-        if "rife-ncnn-vulkan" in files:
-            return os.path.join(root, "rife-ncnn-vulkan")
+        if "rife-ncnn-vulkan" + P.EXE in files:
+            return os.path.join(root, "rife-ncnn-vulkan" + P.EXE)
     return None
 
 
@@ -175,7 +165,7 @@ def log(msg, logf=None):
     line = time.strftime("%H:%M:%S ") + msg
     print(line, flush=True)
     if logf:
-        with open(logf, "a") as f:
+        with open(logf, "a", encoding="utf-8") as f:
             f.write(line + "\n")
 
 
@@ -187,7 +177,7 @@ def probe(path):
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     w, h = int(cap.get(3)), int(cap.get(4))
     cap.release()
-    r = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", path], capture_output=True, text=True)
+    r = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", path], capture_output=True, text=True, encoding="utf-8", errors="replace")
     has_audio = "Audio:" in r.stderr
     deep = any(k in r.stderr for k in ("p10", "p12", "p16", "rgb48", "422p10", "444p10"))
     rate = None
@@ -284,7 +274,7 @@ def render_with_vt(path, out_path, plan_items, out_rate, meta, name, logf, codec
 
         proc = subprocess.Popen(
             [exe, "--job", job_path],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
         )
         done_msg = None
         last_err = None
@@ -323,7 +313,7 @@ def render_with_vt(path, out_path, plan_items, out_rate, meta, name, logf, codec
                 "-movflags", movflags,
                 out_path,
             ]
-            r = subprocess.run(mux_cmd, capture_output=True, text=True)
+            r = subprocess.run(mux_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
             if r.returncode != 0 and is_mp4:
                 # Fallback to AAC if source audio codec (e.g. PCM in MOV) isn't MP4-compatible
                 mux_cmd = [
@@ -421,7 +411,7 @@ def render_with_rife(path, out_path, plan_items, out_rate, meta, model, workers,
                 cmd_r = [exe, "-0", fa, "-1", fb, "-o", dst, "-s", "%.4f" % t, "-m", mdir]
                 if uhd:
                     cmd_r.append("-u")
-                r = subprocess.run(cmd_r, capture_output=True, text=True)
+                r = subprocess.run(cmd_r, capture_output=True, text=True, encoding="utf-8", errors="replace")
                 if r.returncode != 0 or not os.path.exists(dst):
                     raise RuntimeError(r.stderr[-400:])
 
@@ -608,8 +598,9 @@ def main():
     ap.add_argument("--events", action="store_true", help="emit EVENREEL_EVENT JSON lines for GUI progress")
     ap.add_argument("--resolve-bin", help="import finished files into this bin of the open Resolve project")
     ap.add_argument("--project", help="only import while this Resolve project is open")
-    ap.add_argument("--no-notify", action="store_true", help="suppress macOS notification banners")
+    ap.add_argument("--no-notify", action="store_true", help="suppress notification banners")
     a = ap.parse_args()
+    P.utf8_console()
     clips = expand_inputs(a.clips)
     if not clips:
         msg = "No video clips found to process."
@@ -622,8 +613,7 @@ def main():
         os.makedirs(a.out, exist_ok=True)
     # Serialize overlapping background launches so GPU & Resolve bin imports never collide
     lock_path = os.path.join(HERE, ".render.lock")
-    with open(lock_path, "w") as lf:
-        fcntl.flock(lf, fcntl.LOCK_EX)
+    with P.FileLock(lock_path):
         results = []
         for c in clips:
             try:
@@ -636,7 +626,8 @@ def main():
                 emit_event(a.events, {"event": "clip_done", **err_res})
                 results.append(err_res)
         if a.json:
-            json.dump(results, open(a.json, "w"), indent=1)
+            with open(a.json, "w", encoding="utf-8") as jf:
+                json.dump(results, jf, indent=1)
         fixed = sum(r.get("result") == "fixed" for r in results)
         clean = sum(r.get("result") == "clean" for r in results)
         failed = sum(r.get("result") == "failed" for r in results)

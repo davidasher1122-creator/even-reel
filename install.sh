@@ -18,7 +18,7 @@ fi
 
 mkdir -p "$DEST/rife" "$DEST/vt"
 if [ "$HERE" != "$DEST" ]; then
-  cp "$HERE/analyze.py" "$HERE/engine.py" "$HERE/Even Reel.py" "$HERE/abx.py" "$HERE/Video ABX.py" "$HERE/vt_render.swift" "$HERE/EvenReelApp.swift" "$DEST/"
+  cp "$HERE/analyze.py" "$HERE/engine.py" "$HERE/Even Reel.py" "$HERE/abx.py" "$HERE/Video ABX.py" "$HERE/er_platform.py" "$HERE/vt_render.swift" "$HERE/EvenReelApp.swift" "$DEST/"
 fi
 
 if [ ! -x "$DEST/venv/bin/python" ]; then

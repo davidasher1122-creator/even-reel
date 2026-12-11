@@ -6,25 +6,18 @@
 # imported into the "Even Reel" bin as soon as it is done. Resolve stays
 # usable while it renders; overlapping launches queue cleanly behind each other.
 import os
-import subprocess
+import sys
 import time
 
 HOME = os.path.expanduser("~/EvenReel")
-PY = os.path.join(HOME, "venv", "bin", "python")
+sys.path.insert(0, HOME)
+import er_platform as P  # noqa: E402  (Mac/Windows differences live here)
+from er_platform import notify  # noqa: E402
+
+PY = P.venv_python(HOME)
 ENGINE = os.path.join(HOME, "engine.py")
 LOG = os.path.join(HOME, "last_run.txt")
 BIN = "Even Reel"
-
-
-def notify(title, message):
-    try:
-        esc = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')
-        subprocess.run(
-            ["osascript", "-e", f'display notification "{esc(message)}" with title "{esc(title)}"'],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
-        )
-    except Exception:
-        pass
 
 
 def get_resolve():
@@ -41,7 +34,7 @@ def get_resolve():
 
 def note(msg):
     print("[Even Reel] " + msg)
-    with open(LOG, "a") as f:
+    with open(LOG, "a", encoding="utf-8") as f:
         f.write(time.strftime("%H:%M:%S ") + msg + "\n")
 
 
@@ -86,8 +79,7 @@ def main():
     cmd = [PY, ENGINE] + clips + ["--resolve-bin", BIN, "--project", proj.GetName(), "--log", LOG]
     # detached: keeps running even if this script ends or Resolve is closed;
     # engine.py serializes overlapping launches via a lock file so GPU/Resolve never collide
-    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=open(os.path.join(HOME, "last_error.txt"), "a"),
-                     start_new_session=True, cwd=HOME)
+    P.launch_detached(cmd, cwd=HOME, stderr_path=os.path.join(HOME, "last_error.txt"), stderr_mode="a")
     note("started; finished clips will appear in the '%s' bin. Progress: %s" % (BIN, LOG))
     return {"clips": clips}
 

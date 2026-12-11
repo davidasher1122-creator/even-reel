@@ -5,22 +5,15 @@
 # Shortcut: if you select just 1 original clip (or park the playhead over one),
 # it automatically pairs it with its matching Even Reel (_ER.mov / _ER2.mov) copy.
 import os
-import subprocess
+import sys
 
 HOME = os.path.expanduser("~/EvenReel")
-PY = os.path.join(HOME, "venv", "bin", "python")
+sys.path.insert(0, HOME)
+import er_platform as P  # noqa: E402  (Mac/Windows differences live here)
+from er_platform import notify  # noqa: E402
+
+PY = P.venv_python(HOME)
 ABX = os.path.join(HOME, "abx.py")
-
-
-def notify(title, message):
-    try:
-        esc = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')
-        subprocess.run(
-            ["osascript", "-e", f'display notification "{esc(message)}" with title "{esc(title)}"'],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
-        )
-    except Exception:
-        pass
 
 
 def get_resolve():
@@ -87,13 +80,7 @@ def main():
 
     notify("Video ABX", f"Preparing blind test: {os.path.basename(clip_a)} vs {os.path.basename(clip_b)}")
     cmd = [PY, ABX, clip_a, clip_b, "--trials", "8", "--open"]
-    subprocess.Popen(
-        cmd,
-        stdout=subprocess.DEVNULL,
-        stderr=open(os.path.join(HOME, "abx_error.log"), "w"),
-        start_new_session=True,
-        cwd=HOME,
-    )
+    P.launch_detached(cmd, cwd=HOME, stderr_path=os.path.join(HOME, "abx_error.log"), stderr_mode="w")
     return {"clip_a": clip_a, "clip_b": clip_b}
 
 
