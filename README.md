@@ -102,6 +102,22 @@ Verify whether a cadence fix (or a new AI model) actually looks smoother without
 
 ---
 
+## Cross-Platform Desktop App (macOS + Windows)
+
+`even_reel_gui.py` is one window that runs on both macOS and Windows. It does what the Mac-only Even Reel.app and Video ABX droplet do:
+
+- **Smooth Clips tab:** drop clips or folders (or use Add Clips / Add Folder), pick ProRes or HEVC MP4, choose an output folder, watch live progress, cancel, retry, reveal the result, or ABX it against the original.
+- **Video ABX tab:** drop two clips (or one, and it finds the matching Even Reel copy), set trials, and click **Open ABX Tester in Browser**.
+
+Run it with the Even Reel Python:
+
+```
+pip install -r requirements-gui.txt
+python even_reel_gui.py
+```
+
+The native Mac app and droplet are unchanged and still installed by `install.sh`.
+
 ## How Even Reel Works
 
 1. **Cut-aware analysis (`analyze.py`):** Measures frame-to-frame motion with OpenCV DIS optical flow and neighbor blend scores, detects both high-contrast and same-palette hard cuts first so cuts are never interpolated across or allowed to skew statistics, labels every frame (`clean`, `dup`, `hold_skip`, `blend`, `jump`), tests for periodic VAE ripples and periodic chunk jumps, and builds a smoothed content clock anchored to each segment's exact start and end frames using clean frames only.
