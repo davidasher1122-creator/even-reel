@@ -16,8 +16,10 @@ if ! /usr/bin/python3 --version >/dev/null 2>&1; then
   exit 1
 fi
 
-mkdir -p "$DEST/rife"
-cp "$HERE/analyze.py" "$HERE/engine.py" "$HERE/Even Reel.py" "$HERE/abx.py" "$HERE/Video ABX.py" "$DEST/"
+mkdir -p "$DEST/rife" "$DEST/vt"
+if [ "$HERE" != "$DEST" ]; then
+  cp "$HERE/analyze.py" "$HERE/engine.py" "$HERE/Even Reel.py" "$HERE/abx.py" "$HERE/Video ABX.py" "$HERE/vt_render.swift" "$DEST/"
+fi
 
 if [ ! -x "$DEST/venv/bin/python" ]; then
   echo "Creating the Python environment in $DEST/venv ..."
@@ -26,12 +28,33 @@ fi
 "$DEST/venv/bin/python" -m pip install --quiet --upgrade pip
 "$DEST/venv/bin/python" -m pip install --quiet -r "$HERE/requirements.txt"
 
-if [ -z "$(find "$DEST/rife" -name rife-ncnn-vulkan -type f 2>/dev/null)" ]; then
-  echo "Downloading RIFE (about 440 MB) from github.com/nihui/rife-ncnn-vulkan ..."
-  curl -L --fail -o "$DEST/rife/rife.zip" "$RIFE_URL"
-  (cd "$DEST/rife" && unzip -q -o rife.zip && rm rife.zip)
+VT_OK=0
+if command -v swiftc >/dev/null 2>&1; then
+  echo "Building native Apple VideoToolbox engine (evenreel-vt) ..."
+  if swiftc -O -target arm64-apple-macosx15.4 "$DEST/vt_render.swift" -o "$DEST/vt/evenreel-vt" 2>/dev/null; then
+    if "$DEST/vt/evenreel-vt" --check 2>/dev/null | grep -q '"supported":true'; then
+      VT_OK=1
+      echo "Apple VideoToolbox frame interpolation: ENABLED"
+    fi
+  fi
 fi
-chmod +x "$(find "$DEST/rife" -name rife-ncnn-vulkan -type f | head -1)"
+
+WITH_RIFE=0
+for arg in "$@"; do
+  [ "$arg" = "--with-rife" ] && WITH_RIFE=1
+done
+
+if [ "$VT_OK" -eq 0 ] || [ "$WITH_RIFE" -eq 1 ]; then
+  if [ -z "$(find "$DEST/rife" -name rife-ncnn-vulkan -type f 2>/dev/null)" ]; then
+    echo "Downloading RIFE (about 440 MB) from github.com/nihui/rife-ncnn-vulkan ..."
+    curl -L --fail -o "$DEST/rife/rife.zip" "$RIFE_URL"
+    (cd "$DEST/rife" && unzip -q -o rife.zip && rm rife.zip)
+  fi
+  RIFE_BIN="$(find "$DEST/rife" -name rife-ncnn-vulkan -type f | head -1)"
+  [ -n "$RIFE_BIN" ] && chmod +x "$RIFE_BIN"
+else
+  echo "Skipping 440 MB RIFE download (Apple VideoToolbox active; pass --with-rife to also install RIFE fallback)."
+fi
 
 "$DEST/venv/bin/python" -c "import cv2, numpy, imageio_ffmpeg; print('Python packages OK')"
 
@@ -39,6 +62,56 @@ mkdir -p "$SCRIPTS"
 cp "$HERE/Even Reel.py" "$SCRIPTS/Even Reel.py"
 cp "$HERE/Video ABX.py" "$SCRIPTS/Video ABX.py"
 rm -f "$SCRIPTS/Even Reel 2.py"
+
+APP_DIR="/Applications"
+if [ ! -w "$APP_DIR" ]; then
+  APP_DIR="$HOME/Applications"
+  mkdir -p "$APP_DIR"
+fi
+
+# Build the native double-clickable / drag-and-drop macOS Even Reel droplet
+TMP_ER="$(mktemp /tmp/even_reel.XXXXXX.applescript)"
+cat <<'APPLESCRIPT' > "$TMP_ER"
+on run
+    try
+        set picked to choose file with prompt "Even Reel — Choose one or more video clips to smooth:" with multiple selections allowed
+    on error
+        return
+    end try
+    launchEvenReel(picked)
+end run
+
+on open droppedItems
+    if (count of droppedItems) is 0 then return
+    launchEvenReel(droppedItems)
+end open
+
+on launchEvenReel(itemList)
+    set homeDir to POSIX path of (path to home folder)
+    set py to homeDir & "EvenReel/venv/bin/python"
+    set enginePath to homeDir & "EvenReel/engine.py"
+    set logPath to homeDir & "EvenReel/last_run.txt"
+    set errPath to homeDir & "EvenReel/last_error.txt"
+    set argStr to ""
+    repeat with f in itemList
+        set argStr to argStr & " " & quoted form of (POSIX path of f)
+    end repeat
+    set n to count of itemList
+    if n is 1 then
+        set msg to "Processing 1 item in the background..."
+    else
+        set msg to "Processing " & n & " items in the background..."
+    end if
+    display notification msg with title "Even Reel — Started"
+    set cmd to quoted form of py & " " & quoted form of enginePath & argStr & " --log " & quoted form of logPath & " >/dev/null 2>>" & quoted form of errPath & " &"
+    do shell script cmd
+end launchEvenReel
+APPLESCRIPT
+
+ER_APP="$APP_DIR/Even Reel.app"
+rm -rf "$ER_APP"
+osacompile -o "$ER_APP" "$TMP_ER"
+rm -f "$TMP_ER"
 
 # Build the native double-clickable / drag-and-drop macOS Video ABX droplet
 TMP_SCPT="$(mktemp /tmp/video_abx.XXXXXX.applescript)"
@@ -87,17 +160,13 @@ on launchABX(pA, pB)
 end launchABX
 APPLESCRIPT
 
-TARGET_APP="/Applications/Video ABX.app"
-if [ ! -w "/Applications" ]; then
-  mkdir -p "$HOME/Applications"
-  TARGET_APP="$HOME/Applications/Video ABX.app"
-fi
+TARGET_APP="$APP_DIR/Video ABX.app"
 rm -rf "$TARGET_APP"
 osacompile -o "$TARGET_APP" "$TMP_SCPT"
 rm -f "$TMP_SCPT"
 
 echo ""
 echo "Done!"
-echo "  1. Restart DaVinci Resolve."
-echo "  2. Select clips in the Media Pool -> Workspace > Scripts > Utility > Even Reel"
+echo "  1. Standalone Mac app: drag & drop clips/folders onto $ER_APP (or double-click it)"
+echo "  2. DaVinci Resolve: restart Resolve -> Workspace > Scripts > Utility > Even Reel"
 echo "  3. Blind-test any 2 clips via Workspace > Scripts > Utility > Video ABX or $TARGET_APP"

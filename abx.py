@@ -43,7 +43,7 @@ def normalize_clip(src_path):
     os.makedirs(CACHE_DIR, exist_ok=True)
     abs_p = os.path.abspath(src_path)
     st = os.stat(abs_p)
-    key = hashlib.md5(f"{abs_p}|{st.st_mtime_ns}|{st.st_size}|crf14_bt709_v3".encode()).hexdigest()[:12]
+    key = hashlib.md5(f"{abs_p}|{st.st_mtime_ns}|{st.st_size}|crf14_bt709_v4".encode()).hexdigest()[:12]
     out_p = os.path.join(CACHE_DIR, f"{key}.mp4")
     if os.path.isfile(out_p) and os.path.getsize(out_p) > 0:
         return out_p
@@ -53,8 +53,9 @@ def normalize_clip(src_path):
     cmd = [
         ff, "-v", "error", "-y", "-i", abs_p,
         "-an",
-        "-vf", "format=yuv420p",
+        "-vf", "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,format=yuv420p",
         "-c:v", "libx264", "-crf", "14", "-preset", "fast",
+        "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=off",
         "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
         "-movflags", "+faststart",
         tmp_p,
