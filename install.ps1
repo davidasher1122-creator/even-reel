@@ -88,6 +88,9 @@ if ((Resolve-Path $Here).Path -ne (Resolve-Path $Dest).Path) {
         if (-not (Test-Path -LiteralPath $src)) { Fail "Missing $f next to this installer. Run it from the Even Reel folder." }
         Copy-Item -LiteralPath $src -Destination $Dest -Force
     }
+    # Shared Mac/Windows helpers; the engine and Resolve menu scripts import it from $Dest
+    $plat = Join-Path $Here "er_platform.py"
+    if (Test-Path -LiteralPath $plat) { Copy-Item -LiteralPath $plat -Destination $Dest -Force }
 }
 
 # ---- 3. Python environment ---------------------------------------------------
