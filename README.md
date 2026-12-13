@@ -110,6 +110,17 @@ Verify whether a cadence fix (or a new AI model) actually looks smoother without
 
 ---
 
+## Sample Test Clips
+
+Want to see Even Reel in action right away? Download [**EvenReel-Sample-Clips.zip**](https://github.com/davidasher1122-creator/even-reel/releases/tag/samples-v1) (~38 MB, hosted on GitHub Releases so the code repo stays tiny):
+
+- **`01_HappyWan_night-chase_4f-stutter-and-stuck_7s.mp4`** — 4-frame VAE ripple + 42 stuck frames *(fixes cleanly to 0 stuck frames)*
+- **`02_HappyWan_slow-drift-smoke_4f-stutter_12s.mp4`** — slow camera drift with 3.7× 4-frame stutter *(dramatic before/after in Video ABX)*
+- **`03_MAGI2_25fps-pulldown-dupes_6s.mp4`** — 25 fps pulldown duplicates *(tests instant lossless `25→24 fps` unwrap with zero interpolation)*
+- **`04_Grok15_clean-control-should-skip_5s.mp4`** — clean 24 fps footage *(verifies Even Reel auto-skips clean clips with zero false positives)*
+
+---
+
 ## Troubleshooting
 
 | Problem | Fix |
