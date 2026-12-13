@@ -106,7 +106,7 @@ Verify whether a cadence fix (or a new AI model) actually looks smoother without
 
 `even_reel_gui.py` is one window that runs on both macOS and Windows. It does what the Mac-only Even Reel.app and Video ABX droplet do:
 
-- **Smooth Clips tab:** drop clips or folders (or use Add Clips / Add Folder), pick ProRes or HEVC MP4, choose an output folder, watch live progress, cancel, retry, reveal the result, or ABX it against the original.
+- **Smooth Clips tab:** drop clips or folders (or use Add Clips / Add Folder), pick ProRes or MP4, choose an output folder, watch live progress, cancel, retry, reveal the result, or ABX it against the original.
 - **Video ABX tab:** drop two clips (or one, and it finds the matching Even Reel copy), set trials, and click **Open ABX Tester in Browser**.
 
 Run it with the Even Reel Python:
@@ -126,6 +126,17 @@ The native Mac app and droplet are unchanged and still installed by `install.sh`
 
 ---
 
+## Sample Test Clips
+
+Want to see Even Reel in action right away? Download [**EvenReel-Sample-Clips.zip**](https://github.com/davidasher1122-creator/even-reel/releases/tag/samples-v1) (~39 MB, hosted on GitHub Releases so the code repo stays tiny):
+
+- **`01_HappyWan_night-chase_4f-stutter-and-stuck_7s.mp4`** — 4-frame VAE ripple + 42 stuck frames *(fixes cleanly to 0 stuck frames)*
+- **`02_HappyWan_slow-drift-smoke_4f-stutter_12s.mp4`** — slow camera drift with 3.7× 4-frame stutter *(dramatic before/after in Video ABX)*
+- **`03_MAGI2_25fps-pulldown-dupes_6s.mp4`** — 25 fps pulldown duplicates *(tests instant lossless `25→24 fps` unwrap with zero interpolation)*
+- **`04_Grok15_clean-control-should-skip_5s.mp4`** — clean 24 fps footage *(verifies Even Reel auto-skips clean clips with zero false positives)*
+
+---
+
 ## Troubleshooting
 
 | Problem | Fix |
@@ -133,7 +144,8 @@ The native Mac app and droplet are unchanged and still installed by `install.sh`
 | Not in the Scripts menu | Restart Resolve; verify `Even Reel.py` and `Video ABX.py` are in `Fusion/Scripts/Utility` |
 | Nothing happens | Check `~/EvenReel/last_run.txt` and `~/EvenReel/last_error.txt` |
 | File written but not in the bin | Resolve was closed or the project changed; import from the `Even Reel` folder next to the source. Check `Preferences → System → General → External scripting using: Local` |
-| "RIFE binary not found" | Run `bash install.sh` again |
+| "RIFE binary not found" | Run `bash install.sh` (macOS) or `Install Even Reel (Windows).bat` (Windows) again |
+| Windows RIFE error on render | Update GPU drivers — `rife-ncnn-vulkan` requires a Vulkan-capable GPU (NVIDIA, AMD, or modern Intel) |
 
 ---
 

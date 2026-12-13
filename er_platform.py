@@ -13,8 +13,14 @@ import time
 IS_MAC = sys.platform == "darwin"
 IS_WIN = os.name == "nt"
 EXE = ".exe" if IS_WIN else ""
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if IS_WIN else 0
 
 HOME = os.path.expanduser("~/EvenReel")
+
+
+def run_kw():
+    """Extra kwargs for subprocess.run/Popen so Windows never flashes console windows."""
+    return {"creationflags": NO_WINDOW} if IS_WIN else {}
 
 
 # ---------------------------------------------------------------- paths
@@ -111,6 +117,9 @@ class FileLock:
         if IS_WIN:
             import msvcrt
             self.f = open(self.path, "a+")
+            if os.path.getsize(self.path) == 0:
+                self.f.write(" ")
+                self.f.flush()
             while True:
                 try:
                     self.f.seek(0)

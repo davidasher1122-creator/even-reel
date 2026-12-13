@@ -740,7 +740,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.badge)
         self.codec = QComboBox()
         self.codec.addItem("ProRes 422 HQ (.mov)", "prores")
-        self.codec.addItem("HEVC High Quality (.mp4)", "mp4")
+        self.codec.addItem("MP4 High Quality (.mp4)", "mp4")
         self.codec.setFixedWidth(200)
         lay.addWidget(self.codec)
         threading.Thread(target=self._check_backend, daemon=True).start()

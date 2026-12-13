@@ -61,7 +61,7 @@ def passthrough_flag(ff):
     if ff not in _passthrough_cache:
         try:
             r = subprocess.run([ff, "-hide_banner", "-h", "long"], capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=10)
+                               encoding="utf-8", errors="replace", timeout=10, **P.run_kw())
             new = "-fps_mode" in (r.stdout + r.stderr)
         except Exception:
             new = True
@@ -177,7 +177,8 @@ def probe(path):
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     w, h = int(cap.get(3)), int(cap.get(4))
     cap.release()
-    r = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", path], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    r = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", path], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", **P.run_kw())
     has_audio = "Audio:" in r.stderr
     deep = any(k in r.stderr for k in ("p10", "p12", "p16", "rgb48", "422p10", "444p10"))
     rate = None
@@ -346,7 +347,7 @@ def render_with_rife(path, out_path, plan_items, out_rate, meta, model, workers,
             ff, "-v", "error", "-i", path, *passthrough_flag(ff),
             "-vf", f"scale=in_color_matrix={in_matrix}:in_range=limited:out_range=full:flags=accurate_rnd+full_chroma_int,format={pix}",
             os.path.join(src_dir, "%06d.png"),
-        ], check=True)
+        ], check=True, **P.run_kw())
         srcs = sorted(os.listdir(src_dir))
 
         jobs = []
@@ -411,7 +412,8 @@ def render_with_rife(path, out_path, plan_items, out_rate, meta, model, workers,
                 cmd_r = [exe, "-0", fa, "-1", fb, "-o", dst, "-s", "%.4f" % t, "-m", mdir]
                 if uhd:
                     cmd_r.append("-u")
-                r = subprocess.run(cmd_r, capture_output=True, text=True, encoding="utf-8", errors="replace")
+                r = subprocess.run(cmd_r, capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace", **P.run_kw())
                 if r.returncode != 0 or not os.path.exists(dst):
                     raise RuntimeError(r.stderr[-400:])
 
@@ -450,34 +452,45 @@ def render_with_rife(path, out_path, plan_items, out_rate, meta, model, workers,
                     if done % 25 == 0 or done == len(jobs):
                         log(f"{name}: built {done}/{len(jobs)}", logf)
 
-        cmd = [ff, "-v", "error", "-y", "-framerate", out_rate, "-i", os.path.join(out_frames, "%06d.png")]
         cp, ct, cs = meta["color_primaries"], meta["color_trc"], meta["colorspace"]
         is_mp4 = (codec == "mp4")
-        if meta["audio"]:
-            cmd += ["-i", path, "-map", "0:v", "-map", "1:a", "-c:a", "copy"]
         out_pix = "yuv420p" if is_mp4 else "yuv422p10le"
         vf = (
             f"scale=in_range=full:out_color_matrix={in_matrix}:out_range=limited:flags=accurate_rnd+full_chroma_int,"
             f"setparams=color_primaries={cp}:color_trc={ct}:colorspace={cs}:range=tv,"
             f"format={out_pix}"
         )
-        if is_mp4:
-            cmd += [
-                "-vf", vf,
-                "-c:v", "libx264", "-crf", "14", "-preset", "fast",
-                "-color_range", "tv", "-color_primaries", cp, "-color_trc", ct, "-colorspace", cs,
-                "-movflags", "+faststart+write_colr",
-                out_path,
-            ]
-        else:
-            cmd += [
-                "-vf", vf,
-                "-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0",
-                "-color_range", "tv", "-color_primaries", cp, "-color_trc", ct, "-colorspace", cs,
-                "-movflags", "+write_colr",
-                out_path,
-            ]
-        subprocess.run(cmd, check=True)
+
+        def build_encode_cmd(aac_audio=False):
+            c = [ff, "-v", "error", "-y", "-framerate", out_rate, "-i", os.path.join(out_frames, "%06d.png")]
+            if meta["audio"]:
+                c += ["-i", path, "-map", "0:v", "-map", "1:a"]
+                c += ["-c:a", "aac", "-b:a", "256k"] if aac_audio else ["-c:a", "copy"]
+            if is_mp4:
+                c += [
+                    "-vf", vf,
+                    "-c:v", "libx264", "-crf", "14", "-preset", "fast",
+                    "-color_range", "tv", "-color_primaries", cp, "-color_trc", ct, "-colorspace", cs,
+                    "-movflags", "+faststart+write_colr",
+                    out_path,
+                ]
+            else:
+                c += [
+                    "-vf", vf,
+                    "-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0",
+                    "-color_range", "tv", "-color_primaries", cp, "-color_trc", ct, "-colorspace", cs,
+                    "-movflags", "+write_colr",
+                    out_path,
+                ]
+            return c
+
+        r = subprocess.run(build_encode_cmd(aac_audio=False), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", **P.run_kw())
+        if r.returncode != 0 and is_mp4 and meta["audio"]:
+            # Fallback to AAC if source audio codec (e.g. PCM in MOV) isn't MP4-compatible
+            subprocess.run(build_encode_cmd(aac_audio=True), check=True, **P.run_kw())
+        elif r.returncode != 0:
+            raise RuntimeError(r.stderr[-400:] or f"FFmpeg encode failed ({r.returncode})")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
